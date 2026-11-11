@@ -1,0 +1,203 @@
+import { Router } from 'express';
+import { waitUntil } from '@vercel/functions';
+import { html, csrfField, errorList, clean } from '../html.js';
+import { page } from '../layout.js';
+import { sql } from '../db.js';
+import { limiter } from '../rate-limit.js';
+import {
+  hashPassword, checkLogin, startSession, endSession, createResetToken, findResetUser, resetPassword,
+} from '../auth.js';
+
+const r = Router();
+
+const loginLimiter = limiter('login', {
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  skipSuccessfulRequests: true,
+  message: 'Demasiados intentos. Espera 15 minutos e inténtalo de nuevo.',
+});
+
+// Only same-site paths, so ?next= can't send people to another domain.
+const safeNext = (n) => (typeof n === 'string' && /^\/(?![/\\])/.test(n) ? n : '/inicio');
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const loginView = (req, { email = '', next = '/inicio', errors } = {}) => page(req, {
+  title: 'Entrar',
+  back: { href: '/', label: 'SISU' },
+  body: html`
+    <h1>Entrar</h1>
+    ${errorList(errors)}
+    <form method="post" action="/entrar" class="group form">
+      <input type="hidden" name="next" value="${next}">
+      <div class="field"><label for="email">Correo electrónico</label>
+        <input id="email" name="email" type="email" autocomplete="username" maxlength="254" required value="${email}"></div>
+      <div class="field"><label for="password">Contraseña</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" maxlength="200" required></div>
+      <button class="btn" type="submit">Entrar</button>
+    </form>
+    <p class="center"><a href="/recuperar">¿Olvidaste tu contraseña?</a></p>
+    <p class="center">¿Aún no tienes cuenta? <a href="/registro">Crear cuenta</a></p>`,
+});
+
+const registerView = (req, { name = '', email = '', errors } = {}) => page(req, {
+  title: 'Crear cuenta',
+  back: { href: '/', label: 'SISU' },
+  body: html`
+    <h1>Crear cuenta</h1>
+    <p class="lead">Para madres, padres y tutores. Los especialistas se registran con SISU tras verificar su cédula.</p>
+    ${errorList(errors)}
+    <form method="post" action="/registro" class="group form">
+      <div class="field"><label for="name">Tu nombre</label>
+        <input id="name" name="name" autocomplete="name" maxlength="60" required value="${name}" aria-describedby="name-h">
+        <p class="hint" id="name-h">Así te verán otras familias en la comunidad.</p></div>
+      <div class="field"><label for="email">Correo electrónico</label>
+        <input id="email" name="email" type="email" autocomplete="username" maxlength="254" required value="${email}"></div>
+      <div class="field"><label for="password">Contraseña</label>
+        <input id="password" name="password" type="password" autocomplete="new-password" minlength="10" maxlength="200" required aria-describedby="pw-h">
+        <p class="hint" id="pw-h">Mínimo 10 caracteres.</p></div>
+      <button class="btn" type="submit">Crear cuenta</button>
+    </form>
+    <p class="center">¿Ya tienes cuenta? <a href="/entrar">Entrar</a></p>`,
+});
+
+r.get('/entrar', (req, res) => (req.user
+  ? res.redirect(safeNext(req.query.next))
+  : res.send(loginView(req, { next: safeNext(req.query.next) }))));
+
+r.post('/entrar', loginLimiter, async (req, res) => {
+  const email = clean(req.body.email, 254);
+  const next = safeNext(req.body.next);
+  const user = await checkLogin(email, String(req.body.password ?? '').slice(0, 200));
+  if (!user) {
+    return res.status(401).send(loginView(req, { email, next, errors: ['Correo o contraseña incorrectos.'] }));
+  }
+  if (req.user) await endSession(req, res);
+  await startSession(req, res, user.id);
+  res.redirect(303, next);
+});
+
+r.get('/registro', (req, res) => (req.user ? res.redirect('/inicio') : res.send(registerView(req))));
+
+r.post('/registro', loginLimiter, async (req, res) => {
+  const name = clean(req.body.name, 60);
+  const email = clean(req.body.email, 254).toLowerCase();
+  const password = String(req.body.password ?? '');
+  const errors = [];
+  if (!name) errors.push('Escribe tu nombre.');
+  if (!EMAIL.test(email)) errors.push('Escribe un correo electrónico válido.');
+  if (password.length < 10 || password.length > 200) errors.push('La contraseña debe tener entre 10 y 200 caracteres.');
+  const taken = 'No se pudo crear la cuenta con ese correo. Si ya tienes cuenta, entra con ella.';
+  if (errors.length) return res.status(400).send(registerView(req, { name, email, errors }));
+
+  const hash = await hashPassword(password);
+  const [user] = await sql`INSERT INTO users (email, name, password_hash, role)
+    VALUES (${email}, ${name}, ${hash}, 'parent') ON CONFLICT (email) DO NOTHING RETURNING id`;
+  if (!user) return res.status(400).send(registerView(req, { name, email, errors: [taken] }));
+  if (req.user) await endSession(req, res);
+  await startSession(req, res, user.id);
+  res.redirect(303, '/inicio');
+});
+
+r.post('/salir', async (req, res) => {
+  await endSession(req, res);
+  res.redirect(303, '/');
+});
+
+// ---------- Password recovery ----------
+// Counts every request (not just failures) to stop people flooding someone's inbox.
+const resetLimiter = limiter('reset', {
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  message: 'Demasiadas solicitudes. Espera 15 minutos e inténtalo de nuevo.',
+});
+const maybeCsrf = (req) => (req.user ? csrfField(req) : '');
+const backToLogin = { href: '/entrar', label: 'Entrar' };
+
+const unavailable = (req, res) => res.status(503).send(page(req, {
+  title: 'Recuperar contraseña',
+  back: backToLogin,
+  body: html`<h1>Recuperar contraseña</h1>
+    <p class="lead">La recuperación por correo aún no está disponible. Escríbele al equipo de SISU para restablecer tu acceso.</p>`,
+}));
+
+const requestView = (req, { sent = false } = {}) => page(req, {
+  title: 'Recuperar contraseña',
+  back: backToLogin,
+  body: sent
+    ? html`<h1>Revisa tu correo</h1>
+      <p class="notice" role="status">Si hay una cuenta con ese correo, te enviamos un enlace para crear una contraseña nueva.</p>
+      <p class="lead">El enlace vence en 1 hora. Si no lo ves, revisa la carpeta de spam o <a href="/recuperar">pide otro</a>.</p>`
+    : html`<h1>Recuperar contraseña</h1>
+      <p class="lead">Escribe el correo de tu cuenta y te enviaremos un enlace para crear una contraseña nueva.</p>
+      <form method="post" action="/recuperar" class="group form">${maybeCsrf(req)}
+        <div class="field"><label for="email">Correo electrónico</label>
+          <input id="email" name="email" type="email" autocomplete="username" maxlength="254" required></div>
+        <button class="btn" type="submit">Enviar enlace</button>
+      </form>`,
+});
+
+const invalidLink = (req, res) => res.status(400).send(page(req, {
+  title: 'Enlace no válido',
+  back: backToLogin,
+  body: html`<h1>Este enlace ya no sirve</h1>
+    <p class="lead">Venció o ya se usó. Los enlaces duran 1 hora y solo funcionan una vez.</p>
+    <a class="btn" href="/recuperar">Pedir un enlace nuevo</a>`,
+}));
+
+const resetView = (req, t, errors) => page(req, {
+  title: 'Nueva contraseña',
+  back: backToLogin,
+  body: html`<h1>Nueva contraseña</h1>
+    ${errorList(errors)}
+    <form method="post" action="/restablecer" class="group form">${maybeCsrf(req)}
+      <input type="hidden" name="t" value="${t}">
+      <div class="field"><label for="password">Contraseña nueva</label>
+        <input id="password" name="password" type="password" autocomplete="new-password" minlength="10" maxlength="200" required aria-describedby="pw-h">
+        <p class="hint" id="pw-h">Mínimo 10 caracteres. Se cerrará la sesión en todos tus dispositivos.</p></div>
+      <button class="btn" type="submit">Guardar contraseña</button>
+    </form>`,
+});
+
+r.get('/recuperar', (req, res) => (req.app.locals.mailReady ? res.send(requestView(req)) : unavailable(req, res)));
+
+r.post('/recuperar', resetLimiter, async (req, res) => {
+  const { baseUrl, sendMail, mailReady } = req.app.locals;
+  if (!mailReady) return unavailable(req, res);
+  const email = clean(req.body.email, 254).toLowerCase();
+  const [user] = EMAIL.test(email) ? await sql`SELECT id, name, email FROM users WHERE email = ${email}` : [];
+  if (user) {
+    const link = `${baseUrl}/restablecer?t=${await createResetToken(user.id)}`;
+    // Not awaited, so the reply takes the same time whether or not the account exists.
+    // waitUntil keeps the Vercel function alive until the email is out.
+    waitUntil(sendMail({
+      to: user.email,
+      subject: 'Restablece tu contraseña de SISU',
+      text: `Hola, ${user.name}:\n\nRecibimos una solicitud para cambiar la contraseña de tu cuenta de SISU. Para crear una nueva, abre este enlace en la próxima hora:\n\n${link}\n\nSi no fuiste tú, ignora este correo. Tu contraseña seguirá igual.\n\nSISU`,
+    }).catch((err) => console.error('No se pudo enviar el correo de recuperación:', err.message)));
+  }
+  // Same answer either way, so nobody can find out which emails have an account.
+  res.send(requestView(req, { sent: true }));
+});
+
+r.get('/restablecer', async (req, res) => {
+  res.set('Referrer-Policy', 'no-referrer');
+  const t = String(req.query.t ?? '');
+  if (!(await findResetUser(t))) return invalidLink(req, res);
+  res.send(resetView(req, t));
+});
+
+r.post('/restablecer', resetLimiter, async (req, res) => {
+  res.set('Referrer-Policy', 'no-referrer');
+  const t = String(req.body.t ?? '');
+  const userId = await findResetUser(t);
+  if (!userId) return invalidLink(req, res);
+  const password = String(req.body.password ?? '');
+  if (password.length < 10 || password.length > 200) {
+    return res.status(400).send(resetView(req, t, ['La contraseña debe tener entre 10 y 200 caracteres.']));
+  }
+  await resetPassword(userId, password);
+  await startSession(req, res, userId);
+  res.redirect(303, '/inicio');
+});
+
+export default r;
