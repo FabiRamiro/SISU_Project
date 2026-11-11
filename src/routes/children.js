@@ -56,7 +56,7 @@ function childForm(req, { child, data = {}, visible = [], errors, consentAt }) {
 
   return html`
     ${errorList(errors)}
-    <form method="post" action="${isNew ? '/ninos' : `/ninos/${child.id}`}" class="form">
+    <form method="post" action="${isNew ? '/ninos' : `/ninos/${child.id}`}" class="form${errors?.length && !isNew ? ' dirty' : ''}" ${isNew ? '' : 'data-track'}>
       ${csrfField(req)}
       <p class="lead">Activa <strong>Mostrar en la placa</strong> solo en lo que quieras que vea quien escanee el QR. Lo demás queda privado.</p>
 
@@ -92,7 +92,12 @@ function childForm(req, { child, data = {}, visible = [], errors, consentAt }) {
           </section>`
         : html`<p class="hint center">Aviso de privacidad aceptado el ${fmtDate(consentAt)}.</p>`}
 
-      <button class="btn" type="submit">${isNew ? 'Guardar información' : 'Guardar cambios'}</button>
+      ${isNew
+        ? html`<button class="btn" type="submit">Guardar información</button>`
+        : html`<div class="savebar">
+            <p class="savebar-status" role="status">${errors?.length ? 'Cambios sin guardar' : ''}</p>
+            <button class="btn" type="submit">Guardar cambios</button>
+          </div>`}
     </form>`;
 }
 
