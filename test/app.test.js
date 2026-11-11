@@ -152,3 +152,9 @@ test('límite de intentos guardado en la base de datos', async () => {
   assert.equal(last.status, 429);
   await sql`DELETE FROM rate_limits`; // don't leak into other tests
 });
+
+test('BASE_URL con espacios o salto de línea pegado no rompe el QR', () => {
+  const app = createApp({ baseUrl: ' https://sisu.example.app\n/ ' });
+  assert.equal(app.locals.baseUrl, 'https://sisu.example.app');
+  assert.equal(app.locals.origin, 'https://sisu.example.app');
+});

@@ -16,7 +16,9 @@ import accountRoutes from './routes/account.js';
 export function createApp({ baseUrl, secure = false, trustProxy = false, sendMail = defaultSendMail, mailReady = true }) {
   const app = express();
   app.set('trust proxy', trustProxy);
-  Object.assign(app.locals, { baseUrl: baseUrl.replace(/\/$/, ''), origin: new URL(baseUrl).origin, secure, sendMail, mailReady });
+  // new URL() drops stray spaces/line breaks pasted into BASE_URL, which would otherwise end up inside the printed QR.
+  const base = new URL(baseUrl);
+  Object.assign(app.locals, { baseUrl: base.href.replace(/\/$/, ''), origin: base.origin, secure, sendMail, mailReady });
 
   app.use(helmet({
     contentSecurityPolicy: {
