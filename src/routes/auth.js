@@ -2,10 +2,12 @@ import { Router } from 'express';
 import { waitUntil } from '@vercel/functions';
 import { html, csrfField, errorList, clean } from '../html.js';
 import { page } from '../layout.js';
+import { icons } from '../icons.js';
 import { sql } from '../db.js';
 import { limiter } from '../rate-limit.js';
 import {
   hashPassword, checkLogin, startSession, endSession, createResetToken, findResetUser, resetPassword,
+  createVerifyToken, verifyEmail,
 } from '../auth.js';
 
 const r = Router();
@@ -76,7 +78,20 @@ r.post('/entrar', loginLimiter, async (req, res) => {
   res.redirect(303, next);
 });
 
-r.get('/registro', (req, res) => (req.user ? res.redirect('/inicio') : res.send(registerView(req))));
+// Without email the account could never be confirmed, so sign-up waits until SMTP is set up.
+const registerUnavailable = (req, res) => res.status(503).send(page(req, {
+  title: 'Crear cuenta',
+  back: { href: '/', label: 'SISU' },
+  body: html`<h1>Crear cuenta</h1>
+    <p class="lead">El registro de cuentas nuevas aún no está disponible. Inténtalo más tarde.</p>
+    <a class="btn btn-secondary" href="/entrar">Ya tengo cuenta</a>`,
+}));
+
+r.get('/registro', (req, res) => {
+  if (req.user) return res.redirect('/inicio');
+  if (!req.app.locals.mailReady) return registerUnavailable(req, res);
+  res.send(registerView(req));
+});
 
 r.post('/registro', loginLimiter, async (req, res) => {
   const name = clean(req.body.name, 60);
@@ -88,19 +103,100 @@ r.post('/registro', loginLimiter, async (req, res) => {
   if (password.length < 10 || password.length > 200) errors.push('La contraseña debe tener entre 10 y 200 caracteres.');
   const taken = 'No se pudo crear la cuenta con ese correo. Si ya tienes cuenta, entra con ella.';
   if (errors.length) return res.status(400).send(registerView(req, { name, email, errors }));
+  if (!req.app.locals.mailReady) return registerUnavailable(req, res);
 
+  // Frees emails held by sign-ups nobody confirmed within a day (typos, or someone using another person's email).
+  await sql`DELETE FROM users WHERE email = ${email} AND email_verified_at IS NULL AND created_at < now() - interval '1 day'`;
   const hash = await hashPassword(password);
   const [user] = await sql`INSERT INTO users (email, name, password_hash, role)
     VALUES (${email}, ${name}, ${hash}, 'parent') ON CONFLICT (email) DO NOTHING RETURNING id`;
   if (!user) return res.status(400).send(registerView(req, { name, email, errors: [taken] }));
   if (req.user) await endSession(req, res);
   await startSession(req, res, user.id);
-  res.redirect(303, '/inicio');
+  await sendVerification(req, { id: user.id, name, email });
+  res.redirect(303, '/verificar');
 });
 
 r.post('/salir', async (req, res) => {
   await endSession(req, res);
   res.redirect(303, '/');
+});
+
+// ---------- Email verification ----------
+async function sendVerification(req, user) {
+  const { baseUrl, sendMail } = req.app.locals;
+  const link = `${baseUrl}/confirmar-correo?t=${await createVerifyToken(user.id)}`;
+  waitUntil(sendMail({
+    to: user.email,
+    subject: 'Confirma tu correo de SISU',
+    text: `Hola, ${user.name}:\n\nGracias por crear tu cuenta de SISU. Para activarla, abre este enlace en las próximas 24 horas:\n\n${link}\n\nSi no creaste esta cuenta, ignora este correo.\n\nSISU`,
+  }).catch((err) => console.error('No se pudo enviar el correo de verificación:', err.message)));
+}
+
+// Signed in but not yet confirmed: these are the only pages they can use.
+const unverified = (req, res, next) => {
+  if (!req.user) return res.redirect(303, '/entrar');
+  if (req.user.verified) return res.redirect(303, '/inicio');
+  next();
+};
+
+const verifyLimiter = limiter('verify', {
+  windowMs: 15 * 60 * 1000,
+  limit: 3,
+  keyGenerator: (req) => 'u' + req.user.id,
+  message: 'Ya te enviamos varios correos. Espera 15 minutos antes de pedir otro.',
+});
+
+const waitView = (req, notice) => page(req, {
+  title: 'Confirma tu correo',
+  body: html`<section class="verify">
+    <div class="verify-art">${icons.mail}</div>
+    <h1>Revisa tu correo</h1>
+    <p class="lead">Te enviamos un enlace a <strong>${req.user.email}</strong>. Ábrelo para activar tu cuenta.</p>
+    ${notice ? html`<p class="notice ${notice.info ? 'notice-info' : ''}" role="status">${notice.text}</p>` : ''}
+    <a class="btn" href="/verificar?revisar=1">Ya confirmé mi correo</a>
+    <form method="post" action="/verificar/reenviar">${csrfField(req)}
+      <button class="btn btn-secondary" type="submit">Reenviar correo</button></form>
+    <p class="hint">El enlace vence en 24 horas. Si no lo ves, revisa las carpetas de spam y promociones.</p>
+    <form method="post" action="/verificar/cancelar" data-confirm="Se borrará esta cuenta para que puedas crear otra con el correo correcto.">
+      ${csrfField(req)}<button class="link-plain" type="submit">¿Correo equivocado? Usar otro correo</button></form>
+  </section>`,
+});
+
+r.get('/verificar', unverified, (req, res) => res.send(waitView(req, req.query.revisar
+  ? { info: true, text: 'Aún no vemos tu correo confirmado. Abre el enlace del correo que te enviamos y vuelve a intentarlo.' }
+  : null)));
+
+r.post('/verificar/reenviar', unverified, verifyLimiter, async (req, res) => {
+  await sendVerification(req, req.user);
+  res.send(waitView(req, { text: 'Te enviamos un enlace nuevo. El anterior ya no funciona.' }));
+});
+
+r.post('/verificar/cancelar', unverified, async (req, res) => {
+  await sql`DELETE FROM users WHERE id = ${req.user.id} AND email_verified_at IS NULL`;
+  await endSession(req, res);
+  res.redirect(303, '/registro');
+});
+
+// Target of the emailed link. Works on any device, signed in or not.
+r.get('/confirmar-correo', async (req, res) => {
+  res.set('Referrer-Policy', 'no-referrer');
+  const userId = await verifyEmail(String(req.query.t ?? ''));
+  if ((userId && req.user?.id === userId) || (!userId && req.user?.verified)) return res.redirect(303, '/inicio');
+  const next = req.user ? { href: '/verificar', label: 'Pedir otro enlace' } : { href: '/entrar', label: 'Entrar' };
+  res.status(userId ? 200 : 400).send(page(req, {
+    title: userId ? 'Correo confirmado' : 'Enlace no válido',
+    body: userId
+      ? html`<section class="verify">
+          <div class="verify-art">${icons.mailOk}</div>
+          <h1>Correo confirmado</h1>
+          <p class="lead">Tu cuenta está lista. Entra para registrar la información de tu hija o hijo.</p>
+          <a class="btn" href="/entrar">Entrar</a></section>`
+      : html`<section class="verify">
+          <h1>Este enlace ya no sirve</h1>
+          <p class="lead">Venció o ya se usó. Entra a tu cuenta y pide un enlace nuevo desde ahí.</p>
+          <a class="btn" href="${next.href}">${next.label}</a></section>`,
+  }));
 });
 
 // ---------- Password recovery ----------

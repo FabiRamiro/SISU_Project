@@ -42,12 +42,20 @@ function client() {
   };
 }
 const csrfOf = (text) => text.match(/name="_csrf" value="([^"]+)"/)[1];
+const LINK = /\/confirmar-correo\?t=[A-Za-z0-9_-]{43}/;
+
+// Signs up and opens the confirmation link from the email, like a real parent would.
+async function signup(c, form) {
+  const r = await c('/registro', form);
+  if (r.status === 303) await c(mails.at(-1).text.match(LINK)[0]);
+  return r;
+}
 
 test('perfil del niño: aviso obligatorio, visibilidad, aislamiento y CSRF', async () => {
   const a = client();
-  let r = await a('/registro', { name: 'Ana', email: 'ana@example.com', password: 'contraseña-segura' });
+  let r = await signup(a, { name: 'Ana', email: 'ana@example.com', password: 'contraseña-segura' });
   assert.equal(r.status, 303);
-  r = await client()('/registro', { name: 'Otra', email: 'ANA@example.com', password: 'contraseña-segura' });
+  r = await signup(client(), { name: 'Otra', email: 'ANA@example.com', password: 'contraseña-segura' });
   assert.equal(r.status, 400, 'correo repetido, sin importar mayúsculas');
 
   r = await a('/ninos/nuevo');
@@ -88,7 +96,7 @@ test('perfil del niño: aviso obligatorio, visibilidad, aislamiento y CSRF', asy
   assert.equal(r.status, 403, 'origen ajeno');
 
   const b = client();
-  await b('/registro', { name: 'Beto', email: 'beto@example.com', password: 'otra-contraseña' });
+  await signup(b, { name: 'Beto', email: 'beto@example.com', password: 'otra-contraseña' });
   assert.equal((await b(childPath)).status, 404, 'otro padre no ve el perfil');
   r = await b(childPath, { ...form, _csrf: csrfOf((await b('/inicio')).text) });
   assert.equal(r.status, 404, 'otro padre no edita el perfil');
@@ -101,7 +109,7 @@ test('perfil del niño: aviso obligatorio, visibilidad, aislamiento y CSRF', asy
 
 test('comunidad: publicar y comentar', async () => {
   const c = client();
-  await c('/registro', { name: 'Eva', email: 'eva@example.com', password: 'contraseña-segura' });
+  await signup(c, { name: 'Eva', email: 'eva@example.com', password: 'contraseña-segura' });
   const csrf = csrfOf((await c('/inicio')).text);
   let r = await c('/comunidad', { _csrf: csrf, title: 'Primer día', body: 'Nos fue bien.' });
   assert.equal(r.status, 303);
@@ -113,7 +121,8 @@ test('comunidad: publicar y comentar', async () => {
 
 test('recuperar contraseña por correo', async () => {
   const d = client();
-  await d('/registro', { name: 'Dani', email: 'dani@example.com', password: 'contraseña-vieja' });
+  await signup(d, { name: 'Dani', email: 'dani@example.com', password: 'contraseña-vieja' });
+  mails.length = 0;
 
   const anon = client();
   const unknown = await anon('/recuperar', { email: 'nadie@example.com' });
@@ -139,7 +148,7 @@ test('recuperar contraseña por correo', async () => {
 
 test('login: next no redirige a otro dominio', async () => {
   const c = client();
-  await c('/registro', { name: 'Caro', email: 'caro@example.com', password: 'contraseña-larga' });
+  await signup(c, { name: 'Caro', email: 'caro@example.com', password: 'contraseña-larga' });
   await c('/salir', { _csrf: csrfOf((await c('/inicio')).text) });
   const r = await c('/entrar', { email: 'caro@example.com', password: 'contraseña-larga', next: '//evil.example' });
   assert.equal(r.location, '/inicio');
@@ -157,4 +166,47 @@ test('BASE_URL con espacios o salto de línea pegado no rompe el QR', () => {
   const app = createApp({ baseUrl: ' https://sisu.example.app\n/ ' });
   assert.equal(app.locals.baseUrl, 'https://sisu.example.app');
   assert.equal(app.locals.origin, 'https://sisu.example.app');
+});
+
+test('verificación de correo: sin confirmar no se entra', async () => {
+  const c = client();
+  let r = await c('/registro', { name: 'Vero', email: 'vero@example.com', password: 'contraseña-segura' });
+  assert.equal(r.location, '/verificar');
+  assert.equal(mails.at(-1).to, 'vero@example.com');
+  const first = mails.at(-1).text.match(LINK)[0];
+
+  assert.equal((await c('/inicio')).location, '/verificar', 'sin confirmar no ve el inicio');
+  assert.equal((await c('/ninos')).location, '/verificar');
+  r = await c('/verificar?revisar=1');
+  assert.match(r.text, /vero@example\.com/);
+  assert.match(r.text, /Aún no vemos tu correo confirmado/);
+
+  r = await c('/verificar/reenviar', { _csrf: csrfOf(r.text) });
+  assert.equal(r.status, 200);
+  const second = mails.at(-1).text.match(LINK)[0];
+  assert.notEqual(first, second);
+  assert.equal((await client()(first)).status, 400, 'el enlace anterior deja de servir');
+
+  r = await client()(second); // opened on another device, e.g. the phone's mail app
+  assert.equal(r.status, 200);
+  assert.match(r.text, /Correo confirmado/);
+  assert.equal((await c('/inicio')).status, 200, 'ya confirmado, entra');
+  assert.equal((await client()(second)).status, 400, 'el enlace es de un solo uso');
+
+  // A typo in the email: drop the unconfirmed account and sign up again.
+  const t = client();
+  await t('/registro', { name: 'Tere', email: 'tere@exmple.com', password: 'contraseña-segura' });
+  r = await t('/verificar/cancelar', { _csrf: csrfOf((await t('/verificar')).text) });
+  assert.equal(r.location, '/registro');
+  assert.equal((await sql`SELECT count(*)::int AS n FROM users WHERE email = 'tere@exmple.com'`)[0].n, 0);
+  assert.equal((await client()('/registro', { name: 'Tere', email: 'tere@exmple.com', password: 'contraseña-segura' })).status, 303);
+  await sql`DELETE FROM rate_limits`;
+});
+
+test('sin correo configurado no se pueden crear cuentas', async () => {
+  const s = createApp({ baseUrl: 'http://localhost', mailReady: false }).listen(0);
+  await once(s, 'listening');
+  const r = await fetch(`http://127.0.0.1:${s.address().port}/registro`);
+  s.close();
+  assert.equal(r.status, 503);
 });

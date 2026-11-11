@@ -8,8 +8,7 @@ export function page(req, { title, body, back, home = false, publicPage = false 
       <summary aria-label="Abrir menú">${icons.menu}</summary>
       <nav class="menu-panel" aria-label="Menú">
         <p class="menu-user">${u.name}</p>
-        <a href="/inicio">Inicio</a>
-        <a href="/cuenta">Mi cuenta</a>
+        ${u.verified ? html`<a href="/inicio">Inicio</a><a href="/cuenta">Mi cuenta</a>` : ''}
         <form method="post" action="/salir">${csrfField(req)}<button type="submit">Cerrar sesión</button></form>
       </nav>
     </details>` : '';

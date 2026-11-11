@@ -11,6 +11,11 @@ create table if not exists users (
   created_at timestamptz not null default now()
 );
 
+-- Email verification. Accounts that existed before this column count as verified (default now()),
+-- then the default is dropped so new sign-ups start unverified.
+alter table users add column if not exists email_verified_at timestamptz default now();
+alter table users alter column email_verified_at drop default;
+
 create table if not exists sessions (
   token_hash text primary key,
   user_id integer not null references users(id) on delete cascade,
@@ -25,6 +30,13 @@ create table if not exists password_resets (
   expires_at timestamptz not null
 );
 create index if not exists password_resets_user_idx on password_resets(user_id);
+
+create table if not exists email_verifications (
+  token_hash text primary key,
+  user_id integer not null references users(id) on delete cascade,
+  expires_at timestamptz not null
+);
+create index if not exists email_verifications_user_idx on email_verifications(user_id);
 
 create table if not exists children (
   id integer generated always as identity primary key,
@@ -74,6 +86,7 @@ create table if not exists rate_limits (
 alter table users enable row level security;
 alter table sessions enable row level security;
 alter table password_resets enable row level security;
+alter table email_verifications enable row level security;
 alter table children enable row level security;
 alter table posts enable row level security;
 alter table comments enable row level security;

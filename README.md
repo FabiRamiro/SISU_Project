@@ -64,6 +64,12 @@ npm run local -- especialista correo@ejemplo.com "Nombre Apellido" 1234567
 - Supabase gratis: 500 MB de base de datos, de sobra para este proyecto.
 - Vercel Hobby: solo para uso personal y no comercial (un proyecto universitario entra).
 
+## Verificación de correo
+
+Al crear una cuenta, SISU envía un enlace de confirmación (vale 24 horas). Hasta abrirlo, la persona solo ve la pantalla *Revisa tu correo*, donde puede reenviar el enlace o borrar la cuenta si escribió mal su correo. Las cuentas sin confirmar se liberan después de un día para que el correo se pueda volver a registrar. Las cuentas creadas con `npm run admin` y las que existían antes de esta función cuentan como verificadas.
+
+**Sin SMTP configurado, en producción el registro muestra "no disponible"**, porque nadie podría confirmar su cuenta.
+
 ## Recuperar contraseña
 
 En *Entrar → ¿Olvidaste tu contraseña?* el usuario recibe un enlace válido por 1 hora y de un solo uso. Al crear la contraseña nueva se cierran sus sesiones en todos los dispositivos. Con Gmail usa una [contraseña de aplicación](https://myaccount.google.com/apppasswords), no tu contraseña normal. Sin SMTP configurado, en producción la página dice que la opción no está disponible (nunca se escriben enlaces en los registros).

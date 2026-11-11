@@ -14,8 +14,8 @@ if (!role || !email || !name || (role === 'specialist' && !credential)) {
 }
 
 const password = crypto.randomBytes(12).toString('base64url');
-const [user] = await sql`INSERT INTO users (email, name, password_hash, role, credential)
-  VALUES (${email.toLowerCase()}, ${name}, ${await hashPassword(password)}, ${role}, ${credential ?? null})
+const [user] = await sql`INSERT INTO users (email, name, password_hash, role, credential, email_verified_at)
+  VALUES (${email.toLowerCase()}, ${name}, ${await hashPassword(password)}, ${role}, ${credential ?? null}, now())
   ON CONFLICT (email) DO NOTHING RETURNING id`;
 await sql.end();
 if (!user) {

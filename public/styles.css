@@ -166,6 +166,7 @@ h2 { font-size: 1.25rem; font-weight: 700; margin: 0 0 8px; }
 .ic .on-c1 { fill: var(--surface); font-family: var(--font); }
 .ic .eye { fill: var(--ink); }
 .ic .smile { fill: none; stroke: var(--ink); stroke-width: 3; stroke-linecap: round; }
+.ic .flap { fill: none; stroke: var(--surface); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
 .ic .spark path { stroke: var(--c1); stroke-width: 3; stroke-linecap: round; }
 
 /* ---------- Buttons ---------- */
@@ -235,6 +236,16 @@ input:not([type=checkbox]):focus-visible, textarea:focus-visible { outline-offse
 .alert { background: var(--alert-bg); color: var(--alert-ink); border-radius: 14px; padding: 12px 16px; margin: 0 0 16px; }
 .alert ul { margin: 0; padding-left: 20px; }
 .notice { background: var(--ok-bg); color: var(--ok-ink); border-radius: 14px; padding: 12px 16px; font-weight: 600; }
+.notice-info { background: var(--tone-blue); color: var(--ink); }
+
+/* ---------- Email verification ---------- */
+.verify { display: grid; gap: 12px; text-align: center; margin-top: 24px; }
+.verify-art { width: 120px; margin: 0 auto 4px; }
+.verify h1 { margin-bottom: 0; }
+.verify .lead { margin: 0 0 8px; overflow-wrap: anywhere; }
+.verify .notice { margin: 0; }
+.verify .hint { margin: 4px 0 0; }
+.link-plain { background: none; border: 0; color: var(--brand); font: inherit; font-weight: 600; min-height: 44px; width: 100%; cursor: pointer; }
 .empty { text-align: center; color: var(--ink-2); padding: 28px 8px; display: grid; gap: 16px; }
 .danger-zone { margin-top: 40px; }
 
