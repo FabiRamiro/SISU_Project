@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { waitUntil } from '@vercel/functions';
 import { html, csrfField, errorList, clean } from '../html.js';
-import { page } from '../layout.js';
+import { page as basePage } from '../layout.js';
 import { icons } from '../icons.js';
 import { sql } from '../db.js';
 import { limiter } from '../rate-limit.js';
@@ -9,6 +9,8 @@ import {
   hashPassword, checkLogin, startSession, endSession, createResetToken, findResetUser, resetPassword,
   createVerifyToken, verifyEmail,
 } from '../auth.js';
+
+const page = (req, opts) => basePage(req, { width: 'narrow', ...opts });
 
 const r = Router();
 

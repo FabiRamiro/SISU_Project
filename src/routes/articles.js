@@ -27,6 +27,7 @@ r.get('/especialistas', requireRole(), async (req, res) => {
   const canWrite = AUTHOR.includes(req.user.role);
   res.send(page(req, {
     title: 'Foro de Especialistas',
+    width: 'wide',
     back: { href: '/inicio', label: 'Inicio' },
     body: html`<h1>Foro de Especialistas</h1>
       <p class="lead">Artículos y recomendaciones sobre TEA de psicólogos y profesionales verificados por SISU.</p>

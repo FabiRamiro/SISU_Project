@@ -41,12 +41,11 @@ async function prepare(file, { maxSide, pdf }) {
     return { mime: 'application/pdf', data: file.buffer, name: /\.pdf$/i.test(name) ? name : name + '.pdf' };
   }
   try {
-    const data = await sharp(file.buffer, { limitInputPixels: 50e6 })
-      .rotate()
-      .resize({ width: maxSide, height: maxSide, fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 80 })
-      .toBuffer();
-    return { mime: 'image/webp', data, name: safeName(file.originalname, 'imagen').replace(/\.[^.]*$/, '') + '.webp' };
+    const img = sharp(file.buffer, { limitInputPixels: 50e6 }).rotate();
+    const size = (side, quality) => img.clone()
+      .resize({ width: side, height: side, fit: 'inside', withoutEnlargement: true }).webp({ quality }).toBuffer();
+    const [data, thumb] = await Promise.all([size(maxSide, 80), size(640, 70)]);
+    return { mime: 'image/webp', data, thumb, name: safeName(file.originalname, 'imagen').replace(/\.[^.]*$/, '') + '.webp' };
   } catch {
     return null;
   }
@@ -70,7 +69,7 @@ export async function saveFiles(tx, files, ownerId, link) {
   for (const f of files) {
     await tx`INSERT INTO files ${tx({
       public_id: crypto.randomBytes(16).toString('base64url'),
-      owner_id: ownerId, ...link, name: f.name, mime: f.mime, size: f.data.length, data: f.data,
+      owner_id: ownerId, ...link, name: f.name, mime: f.mime, size: f.data.length, data: f.data, thumb: f.thumb ?? null,
     })}`;
   }
 }
@@ -101,7 +100,7 @@ export function attachments(files) {
   if (!files.length) return '';
   return html`<div class="attachments">
     ${images.length ? html`<div class="gallery">${images.map((f, i) => html`<a href="/archivos/${f.public_id}" target="_blank" rel="noopener">
-      <img src="/archivos/${f.public_id}" alt="Imagen adjunta ${i + 1} de ${images.length}" loading="lazy"></a>`)}</div>` : ''}
+      <img src="/archivos/${f.public_id}${images.length > 1 ? '?mini=1' : ''}" alt="Imagen adjunta ${i + 1} de ${images.length}" loading="lazy" decoding="async"></a>`)}</div>` : ''}
     ${docs.map((f) => html`<figure class="pdf">
       ${pdfBox(f, 'all')}
       <figcaption><a class="file-row" href="/archivos/${f.public_id}" download>
@@ -116,7 +115,7 @@ export function attachmentsPreview(files) {
   if (!files.length) return '';
   return html`<div class="attachments">
     ${images.length ? html`<div class="gallery gallery-${Math.min(images.length, 4)}">${images.map((f, i) => html`
-      <img src="/archivos/${f.public_id}" alt="Imagen adjunta ${i + 1} de ${images.length}" loading="lazy">`)}</div>` : ''}
+      <img src="/archivos/${f.public_id}?mini=1" alt="Imagen adjunta ${i + 1} de ${images.length}" loading="lazy" decoding="async">`)}</div>` : ''}
     ${docs.map((f) => html`<div class="pdf pdf-card">
       ${pdfBox(f, '1')}
       <p class="pdf-name">${icons.doc}<span><strong>${f.name}</strong><span class="meta"><span class="pdf-status">PDF</span> · ${fmtSize(f.size)}</span></span></p>
@@ -137,8 +136,9 @@ export const filesRouter = Router();
 
 filesRouter.get('/archivos/:pid', async (req, res) => {
   const pid = req.params.pid;
+  const mini = req.query.mini === '1';
   const [f] = /^[A-Za-z0-9_-]{22}$/.test(pid)
-    ? await sql`SELECT f.name, f.mime, f.data, f.post_id, f.article_id, f.child_id, c.parent_id, c.visible
+    ? await sql`SELECT f.name, f.mime, ${mini ? sql`coalesce(f.thumb, f.data)` : sql`f.data`} AS data, f.post_id, f.article_id, f.child_id, c.parent_id, c.visible
         FROM files f LEFT JOIN children c ON c.id = f.child_id WHERE f.public_id = ${pid}`
     : [];
   const u = req.user?.verified && req.user.role !== 'pending' ? req.user : null;

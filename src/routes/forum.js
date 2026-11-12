@@ -27,6 +27,7 @@ r.get('/comunidad', parents, async (req, res) => {
   const files = await filesByParent('post_id', posts.map((p) => p.id));
   res.send(page(req, {
     title: 'Comunidad de Padres SISU',
+    width: 'wide',
     back: { href: '/inicio', label: 'Inicio' },
     body: html`<h1>Comunidad de Padres SISU</h1>
       <p class="lead">Experiencias reales de otras familias. Comparte la tuya.</p>

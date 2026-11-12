@@ -32,7 +32,7 @@ r.get('/n/:pid', plateLimiter, async (req, res) => {
     title: name ? `Hola, soy ${name}` : 'Hola',
     body: html`
       <section class="hello${photo ? ' has-photo' : ''}">
-        ${photo ? html`<img class="hello-photo" src="/archivos/${photo}" alt="${name ? `Foto de ${name}` : 'Foto'}">` : ''}
+        ${photo ? html`<img class="hello-photo" src="/archivos/${photo}?mini=1" alt="${name ? `Foto de ${name}` : 'Foto'}">` : ''}
         <h1><span class="hello-kicker">Hola${name ? ', soy' : ''}</span>${name ? html`<span class="hello-name">${name}</span>` : ''}</h1>
         <p>Si me encontraste o necesito ayuda, esto es lo que mi familia quiere que sepas.</p>
       </section>

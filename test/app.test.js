@@ -243,7 +243,7 @@ test('foros: imágenes y PDF adjuntos, sin metadatos y solo para miembros', asyn
   assert.match(r.text, /guía\.pdf/);
   const [img, pdf] = fileIds(r.text);
   const feed = (await c('/comunidad')).text;
-  assert.ok(feed.includes(`<img src="/archivos/${img}"`), 'la imagen se ve en el listado');
+  assert.ok(feed.includes(`<img src="/archivos/${img}?mini=1"`), 'la imagen se ve en el listado, en miniatura');
   assert.ok(feed.includes(`data-pdf="/archivos/${pdf}" data-pages="1"`), 'vista previa del PDF en el listado');
   assert.ok(r.text.includes(`data-pdf="/archivos/${pdf}" data-pages="all"`), 'visor completo en la publicación');
 
@@ -253,6 +253,8 @@ test('foros: imágenes y PDF adjuntos, sin metadatos y solo para miembros', asyn
   assert.ok(meta.width <= 1600, 'se reduce');
   assert.equal(meta.exif, undefined, 'sin EXIF');
   assert.ok(!r.buf.includes('UBICACION-SECRETA'), 'sin metadatos ocultos');
+  const mini = await c(`/archivos/${img}?mini=1`);
+  assert.ok((await sharp(mini.buf).metadata()).width <= 640, 'miniatura para listados');
   r = await c('/archivos/' + pdf);
   assert.match(r.headers.get('content-disposition'), /attachment/);
   assert.equal((await client()('/archivos/' + img)).status, 404, 'sin sesión no se ve');
@@ -321,5 +323,31 @@ test('especialistas: se registran en la página y el admin los aprueba', async (
   r = await adm(`/admin/especialistas/${fid}/rechazar`, { _csrf: csrfOf((await adm('/admin/especialistas')).text) });
   assert.equal(r.status, 303);
   assert.equal((await sql`SELECT count(*)::int AS n FROM users WHERE id = ${fid}`)[0].n, 0, 'rechazar borra la cuenta');
+  await sql`DELETE FROM rate_limits`;
+});
+
+test('admin: ve los niños registrados, quién los registró y descarga su QR', async () => {
+  const p = client();
+  await signup(p, { name: 'Mamá Sol', email: 'sol@example.com', password: 'contraseña-segura' });
+  const csrf = csrfOf((await p('/ninos/nuevo')).text);
+  await p('/ninos', { _csrf: csrf, nombre: 'Nico', consent: '1', detonantes: 'DATO-PRIVADO' });
+  const [{ id }] = await sql`SELECT id FROM children WHERE data->>'nombre' = 'Nico'`;
+
+  const adm = client();
+  await adm('/entrar', { email: 'admin@example.com', password: 'contraseña-segura' });
+  let r = await adm('/admin/ninos?q=sol');
+  assert.equal(r.status, 200);
+  assert.match(r.text, /Nico/);
+  assert.match(r.text, /sol@example\.com/);
+  assert.doesNotMatch(r.text, /DATO-PRIVADO/, 'lo privado sigue privado');
+  assert.match(r.text, /<svg/);
+  assert.match((await adm('/admin/ninos/imprimir?q=sol')).text, /Nico/);
+
+  r = await adm(`/admin/ninos/${id}/qr.png`);
+  assert.equal(r.headers.get('content-type'), 'image/png');
+  assert.match(r.headers.get('content-disposition'), /attachment/);
+  assert.equal((await adm(`/admin/ninos/${id}/qr.svg`)).headers.get('content-type'), 'image/svg+xml; charset=utf-8');
+  assert.equal((await p('/admin/ninos')).status, 403, 'un padre no entra');
+  assert.equal((await p(`/admin/ninos/${id}/qr.png`)).status, 403);
   await sql`DELETE FROM rate_limits`;
 });

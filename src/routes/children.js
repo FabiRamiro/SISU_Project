@@ -65,7 +65,7 @@ function childForm(req, { child, data = {}, visible = [], errors, consentAt, pho
       <h2 class="group-title">Datos</h2>
       <div class="group">${field(FIELDS[0])}
         <div class="field photo-field">
-          ${photo ? html`<img class="photo-thumb" src="/archivos/${photo}" alt="Foto actual">` : ''}
+          ${photo ? html`<img class="photo-thumb" src="/archivos/${photo}?mini=1" alt="Foto actual">` : ''}
           ${fileField({ id: 'foto', name: 'foto', label: photo ? 'Cambiar foto' : 'Foto (opcional)', pdf: false, multiple: false })}
           ${photo ? html`<label class="check"><input type="checkbox" name="quitar_foto" value="1"><span>Quitar la foto</span></label>` : ''}
           <p class="hint">Ayuda a reconocerle si se pierde. Si la muestras en la placa, cualquiera que escanee el QR la verá.</p>
@@ -172,9 +172,10 @@ async function detail(req, res, { data, visible, errors, status = 200 }) {
   visible ??= child.visible;
   const [photo] = await sql`SELECT public_id FROM files WHERE child_id = ${child.id}`;
   res.status(status).send(page(req, {
-    title: data.nombre || 'Perfil', back,
+    title: data.nombre || 'Perfil', back, width: 'wide',
     body: html`<h1>${data.nombre}</h1>
       ${req.query.guardado ? html`<p class="notice" role="status">Guardado. La placa ya muestra esta información.</p>` : ''}
+      <div class="split"><aside class="split-side">
       <section class="group plate" aria-labelledby="plate-t">
         <h2 id="plate-t">Código QR de la placa</h2>
         <div class="qr">${raw(await qrSvg(url))}</div>
@@ -183,12 +184,13 @@ async function detail(req, res, { data, visible, errors, status = 200 }) {
           <a class="btn btn-secondary" href="/n/${child.public_id}" target="_blank" rel="noopener">Ver lo que ve el público</a>
           <a class="btn btn-secondary" href="/ninos/${child.id}/qr.svg" download>Descargar QR</a>
         </div>
-      </section>
+      </section></aside>
+      <div class="split-main">
       ${childForm(req, { child, data, visible, errors, consentAt: child.consent_at, photo: photo?.public_id })}
       <form method="post" action="/ninos/${child.id}/eliminar" class="danger-zone" data-confirm="¿Eliminar el perfil de ${data.nombre}? La placa dejará de mostrar información. Esta acción no se puede deshacer.">
         ${csrfField(req)}
         <button class="btn btn-danger" type="submit">Eliminar perfil</button>
-      </form>`,
+      </form></div></div>`,
   }));
 }
 

@@ -94,6 +94,8 @@ create table if not exists files (
   data bytea not null,
   created_at timestamptz not null default now()
 );
+-- Small copy of each image (640 px) for lists and avatars, so phones download much less.
+alter table files add column if not exists thumb bytea;
 create index if not exists files_owner_idx on files(owner_id);
 create index if not exists files_post_idx on files(post_id);
 create index if not exists files_article_idx on files(article_id);
