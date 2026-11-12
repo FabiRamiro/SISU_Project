@@ -4,7 +4,7 @@ import { page, notFound, forbidden } from '../layout.js';
 import { sql } from '../db.js';
 import { requireRole, PARENT } from '../auth.js';
 import { limiter } from '../rate-limit.js';
-import { readUploads, saveFiles, filesFor, fileField, attachments } from '../files.js';
+import { readUploads, saveFiles, filesFor, fileField, attachments, attachmentsPreview, filesByParent } from '../files.js';
 
 const r = Router();
 const parents = requireRole(...PARENT);
@@ -24,6 +24,7 @@ r.get('/comunidad', parents, async (req, res) => {
   const posts = await sql`SELECT p.id, p.title, p.body, p.created_at, u.name,
       (SELECT count(*)::int FROM comments c WHERE c.post_id = p.id) AS n
     FROM posts p JOIN users u ON u.id = p.user_id ORDER BY p.id DESC LIMIT 50`;
+  const files = await filesByParent('post_id', posts.map((p) => p.id));
   res.send(page(req, {
     title: 'Comunidad de Padres SISU',
     back: { href: '/inicio', label: 'Inicio' },
@@ -33,6 +34,7 @@ r.get('/comunidad', parents, async (req, res) => {
       ${posts.length
         ? html`<ul class="feed">${posts.map((p) => html`<li><a class="group post-card" href="/comunidad/${p.id}">
             <h2>${p.title}</h2><p class="excerpt">${p.body}</p>
+            ${attachmentsPreview(files.get(p.id))}
             <p class="meta">${p.name} · ${fmtDate(p.created_at)} · ${p.n} ${p.n === 1 ? 'comentario' : 'comentarios'}</p></a></li>`)}</ul>`
         : html`<p class="empty">Todavía no hay publicaciones. Sé la primera familia en compartir.</p>`}`,
   }));

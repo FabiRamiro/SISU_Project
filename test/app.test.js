@@ -242,6 +242,10 @@ test('foros: imágenes y PDF adjuntos, sin metadatos y solo para miembros', asyn
   r = await c(r.location);
   assert.match(r.text, /guía\.pdf/);
   const [img, pdf] = fileIds(r.text);
+  const feed = (await c('/comunidad')).text;
+  assert.ok(feed.includes(`<img src="/archivos/${img}"`), 'la imagen se ve en el listado');
+  assert.ok(feed.includes(`data-pdf="/archivos/${pdf}" data-pages="1"`), 'vista previa del PDF en el listado');
+  assert.ok(r.text.includes(`data-pdf="/archivos/${pdf}" data-pages="all"`), 'visor completo en la publicación');
 
   r = await c('/archivos/' + img);
   assert.equal(r.headers.get('content-type'), 'image/webp');

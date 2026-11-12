@@ -87,16 +87,50 @@ export const fileField = ({ id = 'adjuntos', name = 'adjuntos', label = 'Imágen
     <p class="hint" id="${id}-h">${multiple ? `Hasta ${MAX_FILES} archivos, 4 MB en total.` : 'Máximo 4 MB.'} A las fotos se les quita la ubicación y otros datos ocultos.</p>
   </div>`;
 
+const split = (files) => [files.filter((f) => f.mime.startsWith('image/')), files.filter((f) => !f.mime.startsWith('image/'))];
+
+// A box that public/pdf-viewer.js fills with the PDF's pages. pages: '1' (preview) or 'all'.
+const pdfBox = (f, pages) => html`<div class="pdf-view pdf-${pages === 'all' ? 'full' : 'thumb'}" data-pdf="/archivos/${f.public_id}" data-pages="${pages}"
+    role="img" aria-label="Vista previa de ${f.name}">
+    <div class="pdf-pages"></div>
+  </div>`;
+
+// Full view, inside a post: images open full size, PDFs show every page plus a download row.
 export function attachments(files) {
-  const images = files.filter((f) => f.mime.startsWith('image/'));
-  const docs = files.filter((f) => !f.mime.startsWith('image/'));
+  const [images, docs] = split(files);
   if (!files.length) return '';
   return html`<div class="attachments">
     ${images.length ? html`<div class="gallery">${images.map((f, i) => html`<a href="/archivos/${f.public_id}" target="_blank" rel="noopener">
       <img src="/archivos/${f.public_id}" alt="Imagen adjunta ${i + 1} de ${images.length}" loading="lazy"></a>`)}</div>` : ''}
-    ${docs.map((f) => html`<a class="file-row" href="/archivos/${f.public_id}" download>
-      ${icons.doc}<span><strong>${f.name}</strong><span class="meta">PDF · ${fmtSize(f.size)} · Descargar</span></span></a>`)}
+    ${docs.map((f) => html`<figure class="pdf">
+      ${pdfBox(f, 'all')}
+      <figcaption><a class="file-row" href="/archivos/${f.public_id}" download>
+        ${icons.doc}<span><strong>${f.name}</strong><span class="meta"><span class="pdf-status">PDF</span> · ${fmtSize(f.size)} · Descargar</span></span></a></figcaption>
+    </figure>`)}
   </div>`;
+}
+
+// Preview inside a forum card (the whole card is already a link to the post, so no links in here).
+export function attachmentsPreview(files) {
+  const [images, docs] = split(files);
+  if (!files.length) return '';
+  return html`<div class="attachments">
+    ${images.length ? html`<div class="gallery gallery-${Math.min(images.length, 4)}">${images.map((f, i) => html`
+      <img src="/archivos/${f.public_id}" alt="Imagen adjunta ${i + 1} de ${images.length}" loading="lazy">`)}</div>` : ''}
+    ${docs.map((f) => html`<div class="pdf pdf-card">
+      ${pdfBox(f, '1')}
+      <p class="pdf-name">${icons.doc}<span><strong>${f.name}</strong><span class="meta"><span class="pdf-status">PDF</span> · ${fmtSize(f.size)}</span></span></p>
+    </div>`)}
+  </div>`;
+}
+
+// Files of many posts/articles at once, grouped by their id.
+export async function filesByParent(col, ids) {
+  const byId = new Map(ids.map((id) => [id, []]));
+  if (!ids.length) return byId;
+  const rows = await sql`SELECT ${sql(col)} AS parent, public_id, name, mime, size FROM files WHERE ${sql(col)} IN ${sql(ids)} ORDER BY id`;
+  for (const r of rows) byId.get(r.parent).push(r);
+  return byId;
 }
 
 export const filesRouter = Router();

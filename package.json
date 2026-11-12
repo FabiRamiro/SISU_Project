@@ -13,7 +13,8 @@
     "test": "node --test",
     "local": "node scripts/dev-local.js",
     "db:setup": "node --env-file-if-exists=.env scripts/db-setup.js",
-    "admin": "node --env-file-if-exists=.env scripts/admin.js"
+    "admin": "node --env-file-if-exists=.env scripts/admin.js",
+    "vendor:pdfjs": "node scripts/vendor-pdfjs.js"
   },
   "dependencies": {
     "@vercel/functions": "^3.11.1",
@@ -28,6 +29,7 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.16",
-    "@electric-sql/pglite-socket": "^0.2.19"
+    "@electric-sql/pglite-socket": "^0.2.19",
+    "pdfjs-dist": "^6.5.438"
   }
 }

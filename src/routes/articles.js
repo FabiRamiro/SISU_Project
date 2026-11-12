@@ -4,7 +4,7 @@ import { page, notFound, forbidden } from '../layout.js';
 import { sql } from '../db.js';
 import { requireRole, AUTHOR } from '../auth.js';
 import { limiter } from '../rate-limit.js';
-import { readUploads, saveFiles, filesFor, fileField, attachments } from '../files.js';
+import { readUploads, saveFiles, filesFor, fileField, attachments, attachmentsPreview, filesByParent } from '../files.js';
 
 // Parents read only. Only specialists approved by the admin can publish.
 const r = Router();
@@ -23,6 +23,7 @@ r.get('/especialistas', requireRole(), async (req, res) => {
   // shortcut: latest 50 articles, no pagination or search yet.
   const list = await sql`SELECT a.id, a.title, a.body, a.created_at, u.name, u.credential, u.specialty
     FROM articles a JOIN users u ON u.id = a.author_id ORDER BY a.id DESC LIMIT 50`;
+  const files = await filesByParent('article_id', list.map((a) => a.id));
   const canWrite = AUTHOR.includes(req.user.role);
   res.send(page(req, {
     title: 'Foro de Especialistas',
@@ -32,7 +33,7 @@ r.get('/especialistas', requireRole(), async (req, res) => {
       ${canWrite ? html`<a class="btn" href="/especialistas/nuevo">Publicar artículo</a>` : ''}
       ${list.length
         ? html`<ul class="feed">${list.map((a) => html`<li><a class="group post-card" href="/especialistas/${a.id}">
-            <h2>${a.title}</h2><p class="excerpt">${a.body}</p>${author(a)}</a></li>`)}</ul>`
+            <h2>${a.title}</h2><p class="excerpt">${a.body}</p>${attachmentsPreview(files.get(a.id))}${author(a)}</a></li>`)}</ul>`
         : html`<p class="empty">Pronto habrá artículos de especialistas aquí.</p>`}`,
   }));
 });

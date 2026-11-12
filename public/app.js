@@ -54,6 +54,9 @@ for (const input of document.querySelectorAll('input[type=file][data-max-total]'
   });
 }
 
+// The PDF viewer (~2 MB with its worker) only loads on pages that show a PDF.
+if (document.querySelector('[data-pdf]')) import('/pdf-viewer.js');
+
 document.addEventListener('click', (e) => {
   for (const d of document.querySelectorAll('details.menu[open]')) if (!d.contains(e.target)) d.open = false;
 });
