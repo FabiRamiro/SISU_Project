@@ -17,7 +17,7 @@ const { createApp } = await import('../src/create-app.js');
 await setupSchema();
 
 const mails = [];
-const server = createApp({ baseUrl: 'http://localhost', sendMail: async (m) => { mails.push(m); } }).listen(0);
+const server = createApp({ baseUrl: 'http://localhost', adminEmail: 'admin@example.com', sendMail: async (m) => { mails.push(m); } }).listen(0);
 await once(server, 'listening');
 after(async () => {
   server.close();
@@ -33,20 +33,21 @@ function client() {
     const res = await fetch(base + path, {
       method: form ? 'POST' : 'GET',
       redirect: 'manual',
-      headers: { cookie, ...(form && { 'content-type': 'application/x-www-form-urlencoded' }), ...headers },
-      body: form && new URLSearchParams(form),
+      headers: { cookie, ...(form && !(form instanceof FormData) && { 'content-type': 'application/x-www-form-urlencoded' }), ...headers },
+      body: form && (form instanceof FormData ? form : new URLSearchParams(form)),
     });
     const set = res.headers.get('set-cookie');
     if (set) cookie = set.split(';')[0];
-    return { status: res.status, location: res.headers.get('location'), text: await res.text() };
+    const buf = Buffer.from(await res.arrayBuffer());
+    return { status: res.status, location: res.headers.get('location'), headers: res.headers, buf, text: buf.toString() };
   };
 }
 const csrfOf = (text) => text.match(/name="_csrf" value="([^"]+)"/)[1];
 const LINK = /\/confirmar-correo\?t=[A-Za-z0-9_-]{43}/;
 
 // Signs up and opens the confirmation link from the email, like a real parent would.
-async function signup(c, form) {
-  const r = await c('/registro', form);
+async function signup(c, form, path = '/registro') {
+  const r = await c(path, form);
   if (r.status === 303) await c(mails.at(-1).text.match(LINK)[0]);
   return r;
 }
@@ -209,4 +210,112 @@ test('sin correo configurado no se pueden crear cuentas', async () => {
   const r = await fetch(`http://127.0.0.1:${s.address().port}/registro`);
   s.close();
   assert.equal(r.status, 503);
+});
+
+const multipart = (fields, files = []) => {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(fields)) fd.set(k, v);
+  for (const [field, data, type, name] of files) fd.append(field, new Blob([data], { type }), name);
+  return fd;
+};
+const fileIds = (text) => [...new Set([...text.matchAll(/\/archivos\/([A-Za-z0-9_-]{22})/g)].map((m) => m[1]))];
+
+test('foros: imágenes y PDF adjuntos, sin metadatos y solo para miembros', async () => {
+  const sharp = (await import('sharp')).default;
+  const photo = await sharp({ create: { width: 2400, height: 1200, channels: 3, background: '#3366aa' } })
+    .jpeg().withExif({ IFD0: { Copyright: 'UBICACION-SECRETA' } }).toBuffer();
+  const c = client();
+  await signup(c, { name: 'Iris', email: 'iris@example.com', password: 'contraseña-segura' });
+  const csrf = csrfOf((await c('/comunidad/nueva')).text);
+
+  let r = await c('/comunidad', multipart({ title: 'Sin token', body: 'x' }));
+  assert.equal(r.status, 403, 'los formularios con archivos también piden CSRF');
+  r = await c('/comunidad', multipart({ _csrf: csrf, title: 'Falso', body: 'x' }, [['adjuntos', 'no soy imagen', 'image/png', 'truco.png']]));
+  assert.equal(r.status, 400);
+  assert.match(r.text, /No pudimos leer/);
+
+  r = await c('/comunidad', multipart({ _csrf: csrf, title: 'Con fotos', body: 'Mira' }, [
+    ['adjuntos', photo, 'image/jpeg', 'foto.jpg'],
+    ['adjuntos', '%PDF-1.4\n%%EOF', 'application/pdf', 'guía.pdf'],
+  ]));
+  assert.equal(r.status, 303);
+  r = await c(r.location);
+  assert.match(r.text, /guía\.pdf/);
+  const [img, pdf] = fileIds(r.text);
+
+  r = await c('/archivos/' + img);
+  assert.equal(r.headers.get('content-type'), 'image/webp');
+  const meta = await sharp(r.buf).metadata();
+  assert.ok(meta.width <= 1600, 'se reduce');
+  assert.equal(meta.exif, undefined, 'sin EXIF');
+  assert.ok(!r.buf.includes('UBICACION-SECRETA'), 'sin metadatos ocultos');
+  r = await c('/archivos/' + pdf);
+  assert.match(r.headers.get('content-disposition'), /attachment/);
+  assert.equal((await client()('/archivos/' + img)).status, 404, 'sin sesión no se ve');
+  await sql`DELETE FROM rate_limits`;
+});
+
+test('foto en la placa: solo pública si el padre la activa', async () => {
+  const sharp = (await import('sharp')).default;
+  const png = await sharp({ create: { width: 300, height: 300, channels: 3, background: '#cc8844' } }).png().toBuffer();
+  const p = client();
+  await signup(p, { name: 'Pao', email: 'pao@example.com', password: 'contraseña-segura' });
+  const csrf = csrfOf((await p('/ninos/nuevo')).text);
+  let r = await p('/ninos', multipart({ _csrf: csrf, nombre: 'Leo', pub_nombre: 'on', consent: '1' }, [['foto', png, 'image/png', 'leo.png']]));
+  assert.equal(r.status, 303);
+  const childPath = r.location.split('?')[0];
+  r = await p(childPath);
+  const [photo] = fileIds(r.text);
+  const pub = r.text.match(/\/n\/[A-Za-z0-9_-]{22}/)[0];
+  const anon = client();
+  assert.doesNotMatch((await anon(pub)).text, /hello-photo/, 'oculta por defecto');
+  assert.equal((await anon('/archivos/' + photo)).status, 404);
+  assert.equal((await p('/archivos/' + photo)).status, 200, 'el padre sí la ve');
+
+  r = await p(childPath, multipart({ _csrf: csrf, nombre: 'Leo', pub_nombre: 'on', pub_foto: 'on' }));
+  assert.equal(r.status, 303);
+  assert.match((await anon(pub)).text, /hello-photo/);
+  assert.equal((await anon('/archivos/' + photo)).status, 200);
+
+  await p(childPath, multipart({ _csrf: csrf, nombre: 'Leo', pub_foto: 'on', quitar_foto: '1' }));
+  assert.equal((await anon('/archivos/' + photo)).status, 404, 'quitarla la borra');
+});
+
+test('especialistas: se registran en la página y el admin los aprueba', async () => {
+  const s = client();
+  const form = { name: 'Dra. Ruiz', specialty: 'Psicología', credential: '1234567', email: 'ruiz@example.com', password: 'contraseña-segura' };
+  assert.equal((await s('/registro/especialista', { ...form, credential: '12' })).status, 400, 'cédula inválida');
+  assert.equal((await signup(s, form, '/registro/especialista')).status, 303);
+  assert.ok(mails.some((m) => m.to === 'admin@example.com' && /Dra\. Ruiz/.test(m.subject)), 'avisa al admin');
+  assert.equal((await s('/inicio')).location, '/especialista/revision', 'espera la aprobación');
+  assert.equal((await s('/especialistas/nuevo')).location, '/especialista/revision');
+  assert.match((await s('/especialista/revision')).text, /1234567/);
+
+  const parent = client();
+  await signup(parent, { name: 'Papá', email: 'papa@example.com', password: 'contraseña-segura' });
+  assert.equal((await parent('/admin/especialistas')).status, 403, 'solo el admin');
+
+  const adm = client();
+  await signup(adm, { name: 'Admin', email: 'admin@example.com', password: 'contraseña-segura' });
+  let r = await adm('/admin/especialistas');
+  assert.match(r.text, /Dra\. Ruiz/);
+  assert.match((await adm('/inicio')).text, /1 solicitud/);
+  const [{ id }] = await sql`SELECT id FROM users WHERE email = 'ruiz@example.com'`;
+  r = await adm(`/admin/especialistas/${id}/aprobar`, { _csrf: csrfOf(r.text) });
+  assert.equal(r.status, 303);
+  assert.equal(mails.at(-1).to, 'ruiz@example.com');
+
+  r = await s('/especialistas/nuevo');
+  assert.equal(r.status, 200, 'aprobada, ya puede publicar');
+  r = await s('/especialistas', { _csrf: csrfOf(r.text), title: 'Rutinas visuales', body: 'Consejos.' });
+  assert.equal(r.status, 303);
+  assert.match((await parent(r.location)).text, /Psicología · Cédula 1234567/);
+
+  const x = client();
+  await signup(x, { ...form, name: 'Falso', credential: '7654321', email: 'falso@example.com' }, '/registro/especialista');
+  const [{ id: fid }] = await sql`SELECT id FROM users WHERE email = 'falso@example.com'`;
+  r = await adm(`/admin/especialistas/${fid}/rechazar`, { _csrf: csrfOf((await adm('/admin/especialistas')).text) });
+  assert.equal(r.status, 303);
+  assert.equal((await sql`SELECT count(*)::int AS n FROM users WHERE id = ${fid}`)[0].n, 0, 'rechazar borra la cuenta');
+  await sql`DELETE FROM rate_limits`;
 });

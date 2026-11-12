@@ -6,6 +6,7 @@ import { page, notFound } from '../layout.js';
 import { sql } from '../db.js';
 import { requireRole, PARENT } from '../auth.js';
 import { FIELDS, CONSENT_TEXT, CONSENT_VERSION, MAX_CONTACTS, PHONE } from '../child-fields.js';
+import { readUploads, saveFiles, fileField } from '../files.js';
 
 const r = Router();
 const back = { href: '/ninos', label: 'Mis niños' };
@@ -28,6 +29,7 @@ function readForm(body) {
     telefono: clean(body[`c${i}_tel`], 20),
   })).filter((c) => c.nombre || c.telefono);
   if (body.pub_contactos === 'on') visible.push('contactos');
+  if (body.pub_foto === 'on') visible.push('foto');
 
   const errors = [];
   if (!data.nombre) errors.push('Escribe el nombre o apodo.');
@@ -41,7 +43,7 @@ const sw = (name, on) => html`<label class="switch">
   <input type="checkbox" role="switch" name="${name}" ${on ? 'checked' : ''}>
   <span>Mostrar en la placa</span></label>`;
 
-function childForm(req, { child, data = {}, visible = [], errors, consentAt }) {
+function childForm(req, { child, data = {}, visible = [], errors, consentAt, photo }) {
   const vis = new Set(visible);
   const contacts = data.contactos ?? [];
   const isNew = !child;
@@ -56,12 +58,20 @@ function childForm(req, { child, data = {}, visible = [], errors, consentAt }) {
 
   return html`
     ${errorList(errors)}
-    <form method="post" action="${isNew ? '/ninos' : `/ninos/${child.id}`}" class="form${errors?.length && !isNew ? ' dirty' : ''}" ${isNew ? '' : 'data-track'}>
+    <form method="post" action="${isNew ? '/ninos' : `/ninos/${child.id}`}" class="form${errors?.length && !isNew ? ' dirty' : ''}" ${isNew ? '' : 'data-track'} enctype="multipart/form-data">
       ${csrfField(req)}
       <p class="lead">Activa <strong>Mostrar en la placa</strong> solo en lo que quieras que vea quien escanee el QR. Lo demás queda privado.</p>
 
       <h2 class="group-title">Datos</h2>
-      <div class="group">${field(FIELDS[0])}</div>
+      <div class="group">${field(FIELDS[0])}
+        <div class="field photo-field">
+          ${photo ? html`<img class="photo-thumb" src="/archivos/${photo}" alt="Foto actual">` : ''}
+          ${fileField({ id: 'foto', name: 'foto', label: photo ? 'Cambiar foto' : 'Foto (opcional)', pdf: false, multiple: false })}
+          ${photo ? html`<label class="check"><input type="checkbox" name="quitar_foto" value="1"><span>Quitar la foto</span></label>` : ''}
+          <p class="hint">Ayuda a reconocerle si se pierde. Si la muestras en la placa, cualquiera que escanee el QR la verá.</p>
+          ${sw('pub_foto', vis.has('foto'))}
+        </div>
+      </div>
 
       <h2 class="group-title">Contactos de emergencia</h2>
       <div class="group">
@@ -127,17 +137,30 @@ r.get('/ninos/nuevo', requireRole(...PARENT), (req, res) => {
   res.send(page(req, { title: 'Registrar información', back, body: html`<h1>Registrar información</h1>${childForm(req, {})}` }));
 });
 
+// The child's photo: one per child, small, and only public while "Mostrar en la placa" is on.
+const readPhoto = (req) => readUploads(req, 'foto', { maxSide: 800, pdf: false });
+async function savePhoto(tx, req, childId, files) {
+  if (files.length || req.body.quitar_foto === '1') await tx`DELETE FROM files WHERE child_id = ${childId}`;
+  await saveFiles(tx, files.slice(0, 1), req.user.id, { child_id: childId });
+}
+
 r.post('/ninos', requireRole(...PARENT), async (req, res) => {
   const { data, visible, errors } = readForm(req.body);
+  const photo = await readPhoto(req);
+  errors.push(...photo.errors);
   if (req.body.consent !== '1') errors.push('Para guardar, acepta el aviso de privacidad.');
   if (errors.length) {
     return res.status(400).send(page(req, {
       title: 'Registrar información', back, body: html`<h1>Registrar información</h1>${childForm(req, { data, visible, errors })}`,
     }));
   }
-  const [child] = await sql`INSERT INTO children (parent_id, public_id, data, visible, consent_at, consent_version)
-    VALUES (${req.user.id}, ${crypto.randomBytes(16).toString('base64url')}, ${sql.json(data)}, ${sql.json(visible)}, now(), ${CONSENT_VERSION})
-    RETURNING id`;
+  const child = await sql.begin(async (tx) => {
+    const [c] = await tx`INSERT INTO children (parent_id, public_id, data, visible, consent_at, consent_version)
+      VALUES (${req.user.id}, ${crypto.randomBytes(16).toString('base64url')}, ${sql.json(data)}, ${sql.json(visible)}, now(), ${CONSENT_VERSION})
+      RETURNING id`;
+    await savePhoto(tx, req, c.id, photo.files);
+    return c;
+  });
   res.redirect(303, `/ninos/${child.id}?guardado=1`);
 });
 
@@ -147,6 +170,7 @@ async function detail(req, res, { data, visible, errors, status = 200 }) {
   const url = publicUrl(req, child.public_id);
   data ??= child.data;
   visible ??= child.visible;
+  const [photo] = await sql`SELECT public_id FROM files WHERE child_id = ${child.id}`;
   res.status(status).send(page(req, {
     title: data.nombre || 'Perfil', back,
     body: html`<h1>${data.nombre}</h1>
@@ -160,7 +184,7 @@ async function detail(req, res, { data, visible, errors, status = 200 }) {
           <a class="btn btn-secondary" href="/ninos/${child.id}/qr.svg" download>Descargar QR</a>
         </div>
       </section>
-      ${childForm(req, { child, data, visible, errors, consentAt: child.consent_at })}
+      ${childForm(req, { child, data, visible, errors, consentAt: child.consent_at, photo: photo?.public_id })}
       <form method="post" action="/ninos/${child.id}/eliminar" class="danger-zone" data-confirm="¿Eliminar el perfil de ${data.nombre}? La placa dejará de mostrar información. Esta acción no se puede deshacer.">
         ${csrfField(req)}
         <button class="btn btn-danger" type="submit">Eliminar perfil</button>
@@ -174,9 +198,14 @@ r.post('/ninos/:id', requireRole(...PARENT), async (req, res) => {
   const child = await owned(req);
   if (!child) return notFound(req, res);
   const { data, visible, errors } = readForm(req.body);
+  const photo = await readPhoto(req);
+  errors.push(...photo.errors);
   if (errors.length) return detail(req, res, { data, visible, errors, status: 400 });
-  await sql`UPDATE children SET data = ${sql.json(data)}, visible = ${sql.json(visible)}, updated_at = now()
-    WHERE id = ${child.id} AND parent_id = ${req.user.id}`;
+  await sql.begin(async (tx) => {
+    await tx`UPDATE children SET data = ${sql.json(data)}, visible = ${sql.json(visible)}, updated_at = now()
+      WHERE id = ${child.id} AND parent_id = ${req.user.id}`;
+    await savePhoto(tx, req, child.id, photo.files);
+  });
   res.redirect(303, `/ninos/${child.id}?guardado=1`);
 });
 

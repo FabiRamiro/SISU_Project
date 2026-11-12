@@ -3,11 +3,21 @@ import { html, csrfField, errorList, clean, fmtDate, idParam } from '../html.js'
 import { page, notFound, forbidden } from '../layout.js';
 import { sql } from '../db.js';
 import { requireRole, PARENT } from '../auth.js';
+import { limiter } from '../rate-limit.js';
+import { readUploads, saveFiles, filesFor, fileField, attachments } from '../files.js';
 
 const r = Router();
 const parents = requireRole(...PARENT);
 const back = { href: '/comunidad', label: 'Comunidad' };
 const canDelete = (req, ownerId) => req.user.id === ownerId || req.user.role === 'admin';
+
+// Caps how much each member can upload, so the database can't be filled up.
+const postLimiter = limiter('post', {
+  windowMs: 60 * 60 * 1000,
+  limit: 20,
+  keyGenerator: (req) => 'u' + req.user.id,
+  message: 'Publicaste muchas veces en poco tiempo. Espera un rato e inténtalo de nuevo.',
+});
 
 r.get('/comunidad', parents, async (req, res) => {
   // shortcut: shows the latest 50 posts, no pagination; add it when the community grows.
@@ -33,20 +43,27 @@ const newView = (req, { title = '', body = '', errors } = {}) => page(req, {
   body: html`<h1>Compartir una experiencia</h1>
     <p class="hint">Evita publicar datos que identifiquen a tu hijo o hija, como su nombre completo o escuela.</p>
     ${errorList(errors)}
-    <form method="post" action="/comunidad" class="group form">${csrfField(req)}
+    <form method="post" action="/comunidad" class="group form" enctype="multipart/form-data">${csrfField(req)}
       <div class="field"><label for="t">Título</label><input id="t" name="title" maxlength="120" required value="${title}"></div>
       <div class="field"><label for="b">Tu experiencia</label><textarea id="b" name="body" rows="8" maxlength="5000" required>${body}</textarea></div>
+      ${fileField()}
       <button class="btn" type="submit">Publicar</button>
     </form>`,
 });
 
 r.get('/comunidad/nueva', parents, (req, res) => res.send(newView(req)));
 
-r.post('/comunidad', parents, async (req, res) => {
+r.post('/comunidad', parents, postLimiter, async (req, res) => {
   const title = clean(req.body.title, 120);
   const body = clean(req.body.body, 5000);
-  if (!title || !body) return res.status(400).send(newView(req, { title, body, errors: ['Escribe un título y tu experiencia.'] }));
-  const [post] = await sql`INSERT INTO posts (user_id, title, body) VALUES (${req.user.id}, ${title}, ${body}) RETURNING id`;
+  const { files, errors } = await readUploads(req, 'adjuntos');
+  if (!title || !body) errors.unshift('Escribe un título y tu experiencia.');
+  if (errors.length) return res.status(400).send(newView(req, { title, body, errors }));
+  const post = await sql.begin(async (tx) => {
+    const [p] = await tx`INSERT INTO posts (user_id, title, body) VALUES (${req.user.id}, ${title}, ${body}) RETURNING id`;
+    await saveFiles(tx, files, req.user.id, { post_id: p.id });
+    return p;
+  });
   res.redirect(303, `/comunidad/${post.id}`);
 });
 
@@ -55,12 +72,14 @@ r.get('/comunidad/:id', parents, async (req, res) => {
   if (!post) return notFound(req, res);
   const comments = await sql`SELECT c.*, u.name FROM comments c JOIN users u ON u.id = c.user_id
     WHERE c.post_id = ${post.id} ORDER BY c.id`;
+  const files = await filesFor('post_id', post.id);
   res.send(page(req, {
     title: post.title, back,
     body: html`<article class="group reading">
         <h1>${post.title}</h1>
         <p class="meta">${post.name} · ${fmtDate(post.created_at)}</p>
         <p class="pre">${post.body}</p>
+        ${attachments(files)}
         ${canDelete(req, post.user_id) ? html`<form method="post" action="/comunidad/${post.id}/eliminar" data-confirm="¿Eliminar esta publicación y sus comentarios?">
           ${csrfField(req)}<button class="link-danger" type="submit">Eliminar publicación</button></form>` : ''}
       </article>

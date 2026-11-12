@@ -8,7 +8,8 @@ export function page(req, { title, body, back, home = false, publicPage = false 
       <summary aria-label="Abrir menú">${icons.menu}</summary>
       <nav class="menu-panel" aria-label="Menú">
         <p class="menu-user">${u.name}</p>
-        ${u.verified ? html`<a href="/inicio">Inicio</a><a href="/cuenta">Mi cuenta</a>` : ''}
+        ${u.verified && u.role !== 'pending' ? html`<a href="/inicio">Inicio</a><a href="/cuenta">Mi cuenta</a>` : ''}
+        ${u.role === 'admin' ? html`<a href="/admin/especialistas">Solicitudes de especialistas</a>` : ''}
         <form method="post" action="/salir">${csrfField(req)}<button type="submit">Cerrar sesión</button></form>
       </nav>
     </details>` : '';

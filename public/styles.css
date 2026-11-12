@@ -295,6 +295,32 @@ input:not([type=checkbox]):focus-visible, textarea:focus-visible { outline-offse
 .info { padding: 16px 18px; }
 .info h2 { font-size: 1.125rem; color: var(--brand); }
 
+.hello.has-photo { text-align: center; }
+.hello-photo { display: block; width: 144px; height: 144px; object-fit: cover; border-radius: 50%; margin: 0 auto 16px; border: 4px solid var(--surface); }
+
+/* ---------- Attachments and uploads ---------- */
+.attachments { display: grid; gap: 10px; margin: 16px 0 4px; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.gallery a { display: block; border-radius: 12px; overflow: hidden; background: var(--bg); }
+.gallery img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
+.gallery a:only-child { grid-column: 1 / -1; }
+.gallery a:only-child img { aspect-ratio: auto; max-height: 480px; object-fit: contain; }
+.file-row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 14px; color: var(--ink); text-decoration: none; }
+.file-row strong { display: block; overflow-wrap: anywhere; }
+.file-row .meta { margin: 0; }
+.doc-ic { width: 28px; height: 28px; flex: none; fill: none; stroke: var(--brand); stroke-width: 1.8; stroke-linejoin: round; }
+input[type=file] { width: 100%; font: inherit; color: var(--ink-2); min-height: 44px; }
+input[type=file]::file-selector-button { font: 600 1rem var(--font); color: var(--brand); background: var(--tone-blue); border: 0; border-radius: 10px; padding: 10px 14px; margin-right: 12px; cursor: pointer; }
+.photo-field .field { padding: 0; border: 0; }
+.photo-thumb { display: block; width: 96px; height: 96px; object-fit: cover; border-radius: 50%; margin-bottom: 12px; }
+.photo-field .check { margin: 10px 0 0; }
+
+.notice-link { display: block; text-decoration: none; margin-top: 24px; }
+.applicant { padding: 16px 18px; }
+.applicant h2 { margin: 0 0 8px; font-size: 1.25rem; }
+.applicant .kv { margin: 0; padding: 0; }
+.applicant form { margin: 0; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
   .card-link:hover, .card-link:active { transform: none; }

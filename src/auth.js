@@ -63,13 +63,17 @@ const readCookie = (header, name) => {
 export async function loadSession(req, res, next) {
   const t = readCookie(req.headers.cookie, cookieName(req.app.locals.secure));
   if (t) {
-    const [row] = await sql`SELECT s.csrf, u.id, u.name, u.email, u.role, u.credential, u.email_verified_at IS NOT NULL AS verified
+    const [row] = await sql`SELECT s.csrf, u.id, u.name, u.email, u.role, u.credential, u.email_verified_at IS NOT NULL AS verified,
+      u.approved_at IS NOT NULL AS approved, u.specialty
       FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = ${sha256(t)} AND s.expires_at > now()`;
     if (row) {
       req.sessionToken = t;
       req.csrf = row.csrf;
-      req.user = { id: row.id, name: row.name, email: row.email, role: row.role, credential: row.credential, verified: row.verified };
+      // 'pending': a specialist still waiting for approval. ADMIN_EMAIL makes that (confirmed) account the admin.
+      const role = row.role === 'specialist' && !row.approved ? 'pending'
+        : row.verified && row.email === req.app.locals.adminEmail ? 'admin' : row.role;
+      req.user = { id: row.id, name: row.name, email: row.email, role, credential: row.credential, specialty: row.specialty, verified: row.verified };
     }
   }
   next();
@@ -95,6 +99,7 @@ export function csrfGuard(req, res, next) {
 export const requireRole = (...roles) => (req, res, next) => {
   if (!req.user) return res.redirect(303, '/entrar?next=' + encodeURIComponent(req.originalUrl));
   if (!req.user.verified) return res.redirect(303, '/verificar');
+  if (req.user.role === 'pending') return res.redirect(303, '/especialista/revision');
   if (roles.length && !roles.includes(req.user.role)) return forbidden(req, res);
   next();
 };

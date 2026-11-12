@@ -25,6 +25,7 @@ export const icons = {
   mailOk: raw(`<svg class="ic" viewBox="0 0 96 76" aria-hidden="true">${spark}
     <rect class="c2" x="8" y="16" width="72" height="52" rx="10"/><path class="flap" d="M14 24l30 22 30-22"/>
     <circle class="c3" cx="76" cy="56" r="17"/><path class="flap" d="M68 56l6 6 10-11"/></svg>`),
+  doc: raw('<svg class="doc-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h8l5 5v13a2 2 0 01-2 2H6a2 2 0 01-2-2V4a2 2 0 012-2zm7 1.5V8h4.5"/></svg>'),
   chevron: raw('<svg class="chev" viewBox="0 0 12 20" aria-hidden="true"><path d="M2 2l8 8-8 8"/></svg>'),
   chevronLeft: raw('<svg class="chev" viewBox="0 0 12 20" aria-hidden="true"><path d="M10 2L2 10l8 8"/></svg>'),
   menu: raw('<svg class="menu-ic" viewBox="0 0 28 22" aria-hidden="true"><path d="M2 3h24M2 11h24M2 19h24"/></svg>'),

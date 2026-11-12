@@ -12,13 +12,15 @@ import publicRoutes from './routes/public.js';
 import forumRoutes from './routes/forum.js';
 import articleRoutes from './routes/articles.js';
 import accountRoutes from './routes/account.js';
+import adminRoutes from './routes/admin.js';
+import { parseUploads, filesRouter } from './files.js';
 
-export function createApp({ baseUrl, secure = false, trustProxy = false, sendMail = defaultSendMail, mailReady = true }) {
+export function createApp({ baseUrl, secure = false, trustProxy = false, sendMail = defaultSendMail, mailReady = true, adminEmail = '' }) {
   const app = express();
   app.set('trust proxy', trustProxy);
   // new URL() drops stray spaces/line breaks pasted into BASE_URL, which would otherwise end up inside the printed QR.
   const base = new URL(baseUrl);
-  Object.assign(app.locals, { baseUrl: base.href.replace(/\/$/, ''), origin: base.origin, secure, sendMail, mailReady });
+  Object.assign(app.locals, { baseUrl: base.href.replace(/\/$/, ''), origin: base.origin, secure, sendMail, mailReady, adminEmail: adminEmail.trim().toLowerCase() || null });
 
   app.use(helmet({
     contentSecurityPolicy: {
@@ -41,19 +43,23 @@ export function createApp({ baseUrl, secure = false, trustProxy = false, sendMai
   app.use(express.static(fileURLToPath(new URL('../public', import.meta.url)), { maxAge: '1h' }));
   app.use(express.urlencoded({ extended: false, limit: '64kb', parameterLimit: 100 }));
   app.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+  app.use(parseUploads);
   app.use(loadSession);
   app.use(csrfGuard);
 
-  app.use(authRoutes, homeRoutes, childRoutes, publicRoutes, forumRoutes, articleRoutes, accountRoutes);
+  app.use(authRoutes, homeRoutes, childRoutes, publicRoutes, forumRoutes, articleRoutes, accountRoutes, adminRoutes, filesRouter);
 
   app.use((req, res) => notFound(req, res));
   app.use((err, req, res, next) => {
     console.error(err);
     if (res.headersSent) return next(err);
-    res.status(err.status === 413 ? 413 : 500).send(page(req, {
+    const tooBig = err.status === 413;
+    res.status(tooBig ? 413 : 500).send(page(req, {
       title: 'Error',
       back: { href: '/inicio', label: 'Inicio' },
-      body: html`<h1>Algo salió mal</h1><p>No pudimos completar la acción. Inténtalo de nuevo en un momento.</p>`,
+      body: tooBig
+        ? html`<h1>Archivos demasiado grandes</h1><p>Puedes subir hasta 4 archivos que sumen 4 MB. Regresa, quita alguno o elige fotos más ligeras.</p>`
+        : html`<h1>Algo salió mal</h1><p>No pudimos completar la acción. Inténtalo de nuevo en un momento.</p>`,
     }));
   });
 

@@ -34,12 +34,22 @@ Corre en **Vercel** (la app) y **Supabase** (la base de datos Postgres).
 
 ### 3. Especialistas verificados
 
-Los especialistas no se registran solos. Verifica su cédula y crea su cuenta desde tu computadora (con el `.env` apuntando a Supabase):
+1. En Vercel agrega la variable `ADMIN_EMAIL` con tu correo y haz Redeploy. La cuenta de SISU con ese correo (ya confirmado) es la administradora: puede moderar la comunidad y aprobar especialistas.
+2. Los especialistas se registran en *Crear cuenta → Solicita una cuenta de especialista* con su especialidad y cédula. Tras confirmar su correo, esperan en la pantalla *Estamos revisando tu cédula*.
+3. Te llega un correo por cada solicitud. En *Menú → Solicitudes de especialistas* busca la cédula en el [Registro Nacional de Profesionistas](https://www.cedulaprofesional.sep.gob.mx/) y presiona **Aprobar** o **Rechazar**. Al especialista le llega un correo con el resultado; rechazar borra su cuenta.
+
+También puedes crear cuentas ya aprobadas desde tu computadora (con el `.env` apuntando a Supabase):
 
 ```bash
 npm run admin -- especialista correo@ejemplo.com "Nombre Apellido" 1234567
-npm run admin -- admin correo@ejemplo.com "Nombre Apellido"   # puede moderar la comunidad
 ```
+
+## Imágenes y archivos
+
+- En los dos foros cada publicación puede llevar hasta 4 imágenes (JPG, PNG, WebP, GIF) o PDF, que sumen 4 MB. Vercel no acepta más de 4.5 MB por envío; el navegador reduce las fotos grandes antes de subirlas.
+- Cada niño puede tener una foto. Solo aparece en la placa si el padre activa *Mostrar en la placa*; si no, nadie más puede abrirla.
+- Las imágenes se vuelven a codificar en el servidor: se les quita la ubicación GPS y otros datos ocultos, y un archivo que solo finge ser imagen se rechaza.
+- Los archivos se guardan en la base de datos de Supabase (500 MB en el plan gratis). Si se llena, hay que moverlos a Supabase Storage.
 
 ## Desarrollo local
 

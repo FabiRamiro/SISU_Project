@@ -16,6 +16,11 @@ create table if not exists users (
 alter table users add column if not exists email_verified_at timestamptz default now();
 alter table users alter column email_verified_at drop default;
 
+-- Specialists apply from the site and an admin approves them. Same trick: existing accounts count as approved.
+alter table users add column if not exists specialty text;
+alter table users add column if not exists approved_at timestamptz default now();
+alter table users alter column approved_at drop default;
+
 create table if not exists sessions (
   token_hash text primary key,
   user_id integer not null references users(id) on delete cascade,
@@ -75,6 +80,25 @@ create table if not exists articles (
   created_at timestamptz not null default now()
 );
 
+-- Images and PDFs from the forums, and each child's photo. Deleted with whatever they belong to.
+create table if not exists files (
+  id integer generated always as identity primary key,
+  public_id text not null unique,           -- random, used in URLs
+  owner_id integer not null references users(id) on delete cascade,
+  post_id integer references posts(id) on delete cascade,
+  article_id integer references articles(id) on delete cascade,
+  child_id integer references children(id) on delete cascade,
+  name text not null,
+  mime text not null,
+  size integer not null,
+  data bytea not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists files_owner_idx on files(owner_id);
+create index if not exists files_post_idx on files(post_id);
+create index if not exists files_article_idx on files(article_id);
+create index if not exists files_child_idx on files(child_id);
+
 create table if not exists rate_limits (
   key text primary key,
   hits integer not null,
@@ -92,3 +116,4 @@ alter table posts enable row level security;
 alter table comments enable row level security;
 alter table articles enable row level security;
 alter table rate_limits enable row level security;
+alter table files enable row level security;

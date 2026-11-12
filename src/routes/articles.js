@@ -3,15 +3,25 @@ import { html, csrfField, errorList, clean, fmtDate, idParam } from '../html.js'
 import { page, notFound, forbidden } from '../layout.js';
 import { sql } from '../db.js';
 import { requireRole, AUTHOR } from '../auth.js';
+import { limiter } from '../rate-limit.js';
+import { readUploads, saveFiles, filesFor, fileField, attachments } from '../files.js';
 
-// Parents read only. Only verified specialists (accounts created by an admin) can publish.
+// Parents read only. Only specialists approved by the admin can publish.
 const r = Router();
 const back = { href: '/especialistas', label: 'Especialistas' };
-const author = (a) => html`<p class="meta"><span class="badge">Especialista verificado</span> ${a.name}${a.credential ? html` · Cédula ${a.credential}` : ''} · ${fmtDate(a.created_at)}</p>`;
+const author = (a) => html`<p class="meta"><span class="badge">Especialista verificado</span> ${a.name}${a.specialty ? html` · ${a.specialty}` : ''}${a.credential ? html` · Cédula ${a.credential}` : ''} · ${fmtDate(a.created_at)}</p>`;
+
+// Caps how much each member can upload, so the database can't be filled up.
+const postLimiter = limiter('post', {
+  windowMs: 60 * 60 * 1000,
+  limit: 20,
+  keyGenerator: (req) => 'u' + req.user.id,
+  message: 'Publicaste muchas veces en poco tiempo. Espera un rato e inténtalo de nuevo.',
+});
 
 r.get('/especialistas', requireRole(), async (req, res) => {
   // shortcut: latest 50 articles, no pagination or search yet.
-  const list = await sql`SELECT a.id, a.title, a.body, a.created_at, u.name, u.credential
+  const list = await sql`SELECT a.id, a.title, a.body, a.created_at, u.name, u.credential, u.specialty
     FROM articles a JOIN users u ON u.id = a.author_id ORDER BY a.id DESC LIMIT 50`;
   const canWrite = AUTHOR.includes(req.user.role);
   res.send(page(req, {
@@ -30,31 +40,40 @@ r.get('/especialistas', requireRole(), async (req, res) => {
 const newView = (req, { title = '', body = '', errors } = {}) => page(req, {
   title: 'Publicar artículo', back,
   body: html`<h1>Publicar artículo</h1>${errorList(errors)}
-    <form method="post" action="/especialistas" class="group form">${csrfField(req)}
+    <form method="post" action="/especialistas" class="group form" enctype="multipart/form-data">${csrfField(req)}
       <div class="field"><label for="t">Título</label><input id="t" name="title" maxlength="150" required value="${title}"></div>
       <div class="field"><label for="b">Contenido</label><textarea id="b" name="body" rows="14" maxlength="20000" required>${body}</textarea></div>
+      ${fileField()}
       <button class="btn" type="submit">Publicar</button>
     </form>`,
 });
 
 r.get('/especialistas/nuevo', requireRole(...AUTHOR), (req, res) => res.send(newView(req)));
 
-r.post('/especialistas', requireRole(...AUTHOR), async (req, res) => {
+r.post('/especialistas', requireRole(...AUTHOR), postLimiter, async (req, res) => {
   const title = clean(req.body.title, 150);
   const body = clean(req.body.body, 20000);
-  if (!title || !body) return res.status(400).send(newView(req, { title, body, errors: ['Escribe un título y el contenido.'] }));
-  const [a] = await sql`INSERT INTO articles (author_id, title, body) VALUES (${req.user.id}, ${title}, ${body}) RETURNING id`;
+  const { files, errors } = await readUploads(req, 'adjuntos');
+  if (!title || !body) errors.unshift('Escribe un título y el contenido.');
+  if (errors.length) return res.status(400).send(newView(req, { title, body, errors }));
+  const a = await sql.begin(async (tx) => {
+    const [row] = await tx`INSERT INTO articles (author_id, title, body) VALUES (${req.user.id}, ${title}, ${body}) RETURNING id`;
+    await saveFiles(tx, files, req.user.id, { article_id: row.id });
+    return row;
+  });
   res.redirect(303, `/especialistas/${a.id}`);
 });
 
 r.get('/especialistas/:id', requireRole(), async (req, res) => {
-  const [a] = await sql`SELECT a.*, u.name, u.credential FROM articles a JOIN users u ON u.id = a.author_id
+  const [a] = await sql`SELECT a.*, u.name, u.credential, u.specialty FROM articles a JOIN users u ON u.id = a.author_id
     WHERE a.id = ${idParam(req.params.id)}`;
   if (!a) return notFound(req, res);
+  const files = await filesFor('article_id', a.id);
   const canDelete = req.user.id === a.author_id || req.user.role === 'admin';
   res.send(page(req, {
     title: a.title, back,
     body: html`<article class="group reading"><h1>${a.title}</h1>${author(a)}<p class="pre">${a.body}</p>
+      ${attachments(files)}
       ${canDelete ? html`<form method="post" action="/especialistas/${a.id}/eliminar" data-confirm="¿Eliminar este artículo?">
         ${csrfField(req)}<button class="link-danger" type="submit">Eliminar artículo</button></form>` : ''}
     </article>`,

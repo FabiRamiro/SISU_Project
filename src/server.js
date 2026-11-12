@@ -19,6 +19,8 @@ const app = createApp({
   trustProxy,
   // In production without SMTP, password recovery shows a notice instead of printing links to logs.
   mailReady: mailConfigured || !secure,
+  // The SISU account with this email (once confirmed) approves specialists from /admin/especialistas.
+  adminEmail: process.env.ADMIN_EMAIL ?? '',
 });
 
 if (!VERCEL) app.listen(Number(PORT), () => console.log(`SISU escuchando en ${BASE_URL}`));

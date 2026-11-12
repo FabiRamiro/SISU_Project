@@ -15,7 +15,8 @@ r.get('/n/:pid', plateLimiter, async (req, res) => {
   res.set({ 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer' });
   const pid = req.params.pid;
   const [row] = /^[A-Za-z0-9_-]{22}$/.test(pid)
-    ? await sql`SELECT data, visible, updated_at FROM children WHERE public_id = ${pid}`
+    ? await sql`SELECT c.data, c.visible, c.updated_at, f.public_id AS photo
+        FROM children c LEFT JOIN files f ON f.child_id = c.id WHERE c.public_id = ${pid} LIMIT 1`
     : [];
   if (!row) return notFound(req, res, 'Esta placa no está registrada o su perfil fue eliminado.');
 
@@ -23,13 +24,15 @@ r.get('/n/:pid', plateLimiter, async (req, res) => {
   const vis = new Set(row.visible);
   const name = vis.has('nombre') && d.nombre;
   const contacts = vis.has('contactos') ? d.contactos : [];
+  const photo = vis.has('foto') && row.photo;
   const sections = FIELDS.filter((f) => f.publicLabel && vis.has(f.key) && d[f.key]);
 
   res.send(page(req, {
     publicPage: true,
     title: name ? `Hola, soy ${name}` : 'Hola',
     body: html`
-      <section class="hello">
+      <section class="hello${photo ? ' has-photo' : ''}">
+        ${photo ? html`<img class="hello-photo" src="/archivos/${photo}" alt="${name ? `Foto de ${name}` : 'Foto'}">` : ''}
         <h1><span class="hello-kicker">Hola${name ? ', soy' : ''}</span>${name ? html`<span class="hello-name">${name}</span>` : ''}</h1>
         <p>Si me encontraste o necesito ayuda, esto es lo que mi familia quiere que sepas.</p>
       </section>
