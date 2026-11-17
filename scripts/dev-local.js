@@ -18,7 +18,7 @@ const { setupSchema } = await import('../src/db.js');
 await setupSchema();
 
 if (process.argv.length > 2) {
-  await import('./admin.js'); // same arguments as `npm run admin`
+  await import(process.argv[2] === 'articulos' ? './seed-articles.js' : './admin.js'); // same arguments as `npm run admin`
   await pgServer.stop();
   await pg.close();
   process.exit(0);

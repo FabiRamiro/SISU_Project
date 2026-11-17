@@ -14,7 +14,8 @@
     "local": "node scripts/dev-local.js",
     "db:setup": "node --env-file-if-exists=.env scripts/db-setup.js",
     "admin": "node --env-file-if-exists=.env scripts/admin.js",
-    "vendor:pdfjs": "node scripts/vendor-pdfjs.js"
+    "vendor:pdfjs": "node scripts/vendor-pdfjs.js",
+    "seed:articulos": "node --env-file-if-exists=.env scripts/seed-articles.js"
   },
   "dependencies": {
     "@vercel/functions": "^3.11.1",

@@ -9,7 +9,8 @@ import { readUploads, saveFiles, filesFor, fileField, attachments, attachmentsPr
 // Parents read only. Only specialists approved by the admin can publish.
 const r = Router();
 const back = { href: '/especialistas', label: 'Especialistas' };
-const author = (a) => html`<p class="meta"><span class="badge">Especialista verificado</span> ${a.name}${a.specialty ? html` · ${a.specialty}` : ''}${a.credential ? html` · Cédula ${a.credential}` : ''} · ${fmtDate(a.created_at)}</p>`;
+// Only accounts with a checked license get the "verified" badge; the SISU team's summaries say so honestly.
+const author = (a) => html`<p class="meta"><span class="badge">${a.credential ? 'Especialista verificado' : 'Recurso SISU'}</span> ${a.name}${a.specialty ? html` · ${a.specialty}` : ''}${a.credential ? html` · Cédula ${a.credential}` : ''} · ${fmtDate(a.created_at)}</p>`;
 
 // Caps how much each member can upload, so the database can't be filled up.
 const postLimiter = limiter('post', {
@@ -30,7 +31,7 @@ r.get('/especialistas', requireRole(), async (req, res) => {
     width: 'wide',
     back: { href: '/inicio', label: 'Inicio' },
     body: html`<h1>Foro de Especialistas</h1>
-      <p class="lead">Artículos y recomendaciones sobre TEA de psicólogos y profesionales verificados por SISU.</p>
+      <p class="lead">Artículos de psicólogos y profesionales verificados por SISU, y resúmenes de guías para familias preparados por el equipo SISU.</p>
       ${canWrite ? html`<a class="btn" href="/especialistas/nuevo">Publicar artículo</a>` : ''}
       ${list.length
         ? html`<ul class="feed">${list.map((a) => html`<li><a class="group post-card" href="/especialistas/${a.id}">
