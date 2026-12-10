@@ -2,3 +2,11 @@ node_modules/
 .env
 .vercel/
 .local-db/
+db/pdfs/
+
+# Notas internas y archivos de asistentes de IA
+CLAUDE.md
+AGENTS.md
+.claude/
+.openai/
+APRENDE*.md
