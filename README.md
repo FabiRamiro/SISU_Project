@@ -1,88 +1,30 @@
 # SISU
 
-Plataforma web ligada a una placa con código QR para niñas y niños con TEA (nivel de apoyo 1 y 2).
-Corre en **Vercel** (la app) y **Supabase** (la base de datos Postgres).
+Placa con código QR para niñas y niños con TEA. Quien la escanea ve cómo ayudar y a quién llamar; la familia decide qué se muestra y puede cambiarlo sin reemplazar la placa. Incluye una comunidad para padres y un foro de especialistas verificados.
 
-## Los dos QR
-
-| QR | Dirección | Qué hace |
+| Lo que ve quien escanea | Lo que administra la familia | Comunidad de padres |
 | --- | --- | --- |
-| **Padres** (en *Mi cuenta*) | `BASE_URL/inicio` | Pide iniciar sesión (la sesión dura 30 días) y muestra las tres secciones: Comunidad de Padres, Foro de Especialistas e Información del Niño o Niña. |
-| **Placa** (en el perfil de cada niño) | `BASE_URL/n/<id>` | Público. Muestra solo lo que el padre marcó con *Mostrar en la placa*. El `id` es aleatorio (128 bits), así que no se puede adivinar. Los cambios se ven al instante y no hace falta cambiar la placa. |
+| ![Perfil público de la placa con contacto y formas de ayudar](docs/sisu-placa.png) | ![Pantalla de la familia con el QR de la placa](docs/sisu-perfil.png) | ![Listado de publicaciones de la comunidad](docs/sisu-comunidad.png) |
 
-## Puesta en marcha
+*Capturas del modo local con datos ficticios.*
 
-### 1. Supabase (base de datos)
+## Qué hace
 
-1. Crea un proyecto en [supabase.com](https://supabase.com) y guarda la contraseña de la base de datos.
-2. En el proyecto: **Connect → Transaction pooler**. Copia esa cadena (puerto `6543`) y reemplaza `[YOUR-PASSWORD]`. Es tu `DATABASE_URL`.
-3. Crea las tablas de una de estas dos formas:
-   - En tu computadora: copia `.env.example` como `.env`, pon tu `DATABASE_URL` y corre `npm install` y `npm run db:setup`.
-   - O pega el contenido de [db/schema.sql](db/schema.sql) en **SQL Editor → Run**.
+- **Placa pública** (`/n/<id>`): muestra solo los campos que la familia marcó, sin pedir cuenta. El `id` es aleatorio, de 128 bits.
+- **Portal de la familia:** perfiles de los niños, contactos de emergencia, foto opcional y descarga del QR.
+- **Comunidad y foro:** publicaciones con imágenes y PDF. Los especialistas se registran con su cédula y un administrador los aprueba.
+- **Cuentas:** confirmación de correo, recuperación de contraseña y eliminación completa de los datos.
 
-### 2. Vercel (la app)
+## Tecnología
 
-1. Sube la carpeta a un repositorio de GitHub (el `.env` no se sube, está en `.gitignore`).
-2. En [vercel.com/new](https://vercel.com/new) importa el repositorio. No hace falta configurar nada de compilación: Vercel detecta Express en `src/server.js`.
-3. En **Settings → Environment Variables** agrega:
-   - `DATABASE_URL`: la de Supabase.
-   - `BASE_URL`: `https://tu-proyecto.vercel.app` (o tu dominio).
-   - Para la recuperación de contraseña: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`.
-4. Despliega (**Redeploy** si agregaste las variables después).
+Node.js 24 · Express 5 · PostgreSQL (Supabase) · HTML renderizado en el servidor, CSS y JavaScript sin framework · Vercel
 
-**Importante:** `BASE_URL` es la dirección que llevan los QR impresos. Fíjala antes de imprimir placas. Si cambia, las placas ya impresas dejan de funcionar.
+## Decisiones técnicas
 
-### 3. Especialistas verificados
-
-1. En Vercel agrega la variable `ADMIN_EMAIL` con tu correo y haz Redeploy. La cuenta de SISU con ese correo (ya confirmado) es la administradora: puede moderar la comunidad y aprobar especialistas.
-2. Los especialistas se registran en *Crear cuenta → Solicita una cuenta de especialista* con su especialidad y cédula. Tras confirmar su correo, esperan en la pantalla *Estamos revisando tu cédula*.
-3. Te llega un correo por cada solicitud. En *Menú → Solicitudes de especialistas* busca la cédula en el [Registro Nacional de Profesionistas](https://www.cedulaprofesional.sep.gob.mx/) y presiona **Aprobar** o **Rechazar**. Al especialista le llega un correo con el resultado; rechazar borra su cuenta.
-
-También puedes crear cuentas ya aprobadas desde tu computadora (con el `.env` apuntando a Supabase):
-
-```bash
-npm run admin -- especialista correo@ejemplo.com "Nombre Apellido" 1234567
-```
-
-## Imágenes y archivos
-
-- En los dos foros cada publicación puede llevar hasta 4 imágenes (JPG, PNG, WebP, GIF) o PDF, que sumen 4 MB. Vercel no acepta más de 4.5 MB por envío; el navegador reduce las fotos grandes antes de subirlas.
-- Cada niño puede tener una foto. Solo aparece en la placa si el padre activa *Mostrar en la placa*; si no, nadie más puede abrirla.
-- Las imágenes se vuelven a codificar en el servidor: se les quita la ubicación GPS y otros datos ocultos, y un archivo que solo finge ser imagen se rechaza.
-- Los archivos se guardan en la base de datos de Supabase (500 MB en el plan gratis). Si se llena, hay que moverlos a Supabase Storage.
-
-## Desarrollo local
-
-```bash
-npm install
-npm run local  # sin Supabase ni internet: http://localhost:3000, datos en .local-db/
-npm start      # contra tu Supabase: usa la DATABASE_URL de tu .env
-npm test       # usa un Postgres en memoria (PGlite); no toca Supabase
-```
-
-Con `npm run local` los correos de recuperación de contraseña aparecen en la consola: copia el enlace de ahí. Para empezar de cero, borra la carpeta `.local-db/`.
-
-Para crear un especialista en modo local, con la app detenida (la base local acepta una sola conexión):
-
-```bash
-npm run local -- especialista correo@ejemplo.com "Nombre Apellido" 1234567
-```
-
-## Límites del plan gratuito
-
-- **Supabase pausa los proyectos gratis tras 7 días sin actividad.** Mientras esté pausado, la placa no carga; se reactiva desde el panel de Supabase. Para placas en uso real, considera el plan Pro o revisar el proyecto cada semana.
-- Supabase gratis: 500 MB de base de datos, de sobra para este proyecto.
-- Vercel Hobby: solo para uso personal y no comercial (un proyecto universitario entra).
-
-## Verificación de correo
-
-Al crear una cuenta, SISU envía un enlace de confirmación (vale 24 horas). Hasta abrirlo, la persona solo ve la pantalla *Revisa tu correo*, donde puede reenviar el enlace o borrar la cuenta si escribió mal su correo. Las cuentas sin confirmar se liberan después de un día para que el correo se pueda volver a registrar. Las cuentas creadas con `npm run admin` y las que existían antes de esta función cuentan como verificadas.
-
-**Sin SMTP configurado, en producción el registro muestra "no disponible"**, porque nadie podría confirmar su cuenta.
-
-## Recuperar contraseña
-
-En *Entrar → ¿Olvidaste tu contraseña?* el usuario recibe un enlace válido por 1 hora y de un solo uso. Al crear la contraseña nueva se cierran sus sesiones en todos los dispositivos. Con Gmail usa una [contraseña de aplicación](https://myaccount.google.com/apppasswords), no tu contraseña normal. Sin SMTP configurado, en producción la página dice que la opción no está disponible (nunca se escriben enlaces en los registros).
+- **HTML desde el servidor.** Son formularios y lectura en el celular: no hace falta un framework de cliente.
+- **Límite de intentos en PostgreSQL.** En Vercel cada instancia tiene su propia memoria; un contador en memoria no serviría entre instancias.
+- **Archivos en la base de datos.** Evita otro servicio mientras el volumen sea pequeño. El límite es de 500 MB en el plan gratuito; después conviene pasar a Supabase Storage.
+- **Pruebas con PostgreSQL embebido (PGlite).** Usan SQL real sin depender de una cuenta ni de internet.
 
 ## Seguridad
 
@@ -97,3 +39,32 @@ En *Entrar → ¿Olvidaste tu contraseña?* el usuario recibe un enlace válido 
 - Recuperación de contraseña: el enlace se guarda solo como hash, vence en 1 hora y sirve una sola vez. La respuesta es igual exista o no la cuenta.
 - Página pública con `noindex`, `no-referrer` y `no-store`.
 - Aviso de privacidad obligatorio al registrar a un niño. Se guardan la fecha y la versión aceptadas. El padre puede eliminar el perfil o toda su cuenta (borrado en cascada).
+
+## Probarlo en tu computadora
+
+Requiere Node.js 24. No necesita Supabase ni configuración:
+
+```bash
+npm install
+npm run local   # http://localhost:3000, datos en .local-db/
+npm test
+```
+
+En modo local los correos de confirmación y recuperación aparecen en la consola: copia el enlace de ahí. Para empezar de cero, borra `.local-db/`.
+
+Para crear un especialista ya aprobado, con la app detenida:
+
+```bash
+npm run local -- especialista correo@ejemplo.com "Nombre Apellido" 1234567
+```
+
+Para publicarlo, sigue [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md).
+
+## Estructura
+
+| Carpeta | Contenido |
+| --- | --- |
+| `src/routes/` | Rutas por sección: cuentas, niños, foros, administración y placa pública |
+| `src/` | Sesiones, archivos, correo, límites de intentos y plantillas HTML |
+| `db/` | Esquema SQL y artículos iniciales |
+| `test/` | Pruebas de los flujos completos por HTTP |
